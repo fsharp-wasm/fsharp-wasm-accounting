@@ -500,4 +500,85 @@ let correcting =
             Expect.equal m.Correcting None "and the correcting is over"
     ]
 
-let suites = [ ledger; model; plan; correcting; scene ]
+let private names (w: Workspace) (parent: string) : string list = Workspace.children w parent |> List.map (fun e -> e.Name)
+
+let workspace =
+    testList "Workspace" [
+        testCase "the demo is a holding with three companies and an archive, in order" <| fun () ->
+            let w = Workspace.demo
+            Expect.equal (names w "") [ "Acme Holding"; "Archive" ] "the top level"
+            Expect.equal (names w "g1") [ "Acme GmbH"; "Acme Ltd"; "Acme Inc" ] "the companies"
+            Expect.equal (Workspace.projects w "g1") 3 "three projects in the holding"
+            Expect.equal (Workspace.projects w "p2") 1 "a project counts itself"
+            Expect.equal (Workspace.path w "p6") "Archive / Acme GmbH, closed year" "the path from the top"
+        testCase "a new entry goes to the end of its group; a group that is not there means the top level, and so does a project" <| fun () ->
+            let w, a = Workspace.add Workspace.demo Project "g5" "Acme SA"
+            Expect.equal a.Parent "g5" "in the archive"
+            Expect.equal (names w "g5") [ "Acme GmbH, closed year"; "Acme SA" ] "at the end"
+            let _, b = Workspace.add w Group "nowhere" "Misc"
+            Expect.equal b.Parent "" "an unknown group is the top level"
+            let _, c = Workspace.add w Project "p2" "Misc"
+            Expect.equal c.Parent "" "a project holds no entries"
+            Expect.equal a.Lines Workspace.newLines "a new project starts with the lines of a new project"
+        testCase "ids are never used twice, not even after a delete" <| fun () ->
+            let w0 = Workspace.demo
+            let w1, a = Workspace.add w0 Project "" "A"
+            let w2, _ = Workspace.delete w1 a.Id
+            let _, b = Workspace.add w2 Project "" "B"
+            Expect.notEqual a.Id b.Id "the next number is not taken back"
+        testCase "two neighbours are never called the same; a name may be reused elsewhere, and a blank name is a default" <| fun () ->
+            let w1, a = Workspace.add Workspace.demo Project "g1" "Acme Ltd"
+            Expect.equal a.Name "Acme Ltd 2" "the second"
+            let w2, b = Workspace.add w1 Project "g1" "Acme Ltd"
+            Expect.equal b.Name "Acme Ltd 3" "the third"
+            let _, c = Workspace.add w2 Project "g5" "Acme Ltd"
+            Expect.equal c.Name "Acme Ltd" "in another group the name is free"
+            let _, d = Workspace.add Workspace.demo Group "" "   "
+            Expect.equal d.Name "New group" "a blank name"
+            let _, e = Workspace.add Workspace.demo Project "" ""
+            Expect.equal e.Name "New project" "and for a project"
+        testCase "rename trims, keeps names unique among neighbours, ignores a blank name, and leaves the entry its own name" <| fun () ->
+            let w = Workspace.demo
+            Expect.equal (Workspace.find (Workspace.rename w "p3" "  Acme Limited ") "p3" |> Option.map (fun e -> e.Name)) (Some "Acme Limited") "trimmed"
+            Expect.equal (Workspace.find (Workspace.rename w "p3" "Acme Inc") "p3" |> Option.map (fun e -> e.Name)) (Some "Acme Inc 2") "a neighbour has that name"
+            Expect.equal (Workspace.find (Workspace.rename w "p3" "Acme Ltd") "p3" |> Option.map (fun e -> e.Name)) (Some "Acme Ltd") "its own name is not taken by itself"
+            Expect.equal (Workspace.rename w "p3" "  ") w "a blank name changes nothing"
+            Expect.equal (Workspace.rename w "nothing" "x") w "an entry that is not there changes nothing"
+        testCase "deleting a group takes everything below it, and says which entries went" <| fun () ->
+            let w, gone = Workspace.delete Workspace.demo "g1"
+            Expect.equal (List.sort gone) [ "g1"; "p2"; "p3"; "p4" ] "the holding and its three companies"
+            Expect.equal (names w "") [ "Archive" ] "the archive is left"
+            Expect.equal w.Entries.Length 2 "and its project"
+            let w2, none = Workspace.delete Workspace.demo "nothing"
+            Expect.equal w2 Workspace.demo "an entry that is not there changes nothing"
+            Expect.equal none [] "and nothing went"
+        testCase "reorder swaps with a neighbour of the same group, not past the ends, and leaves the other groups where they were" <| fun () ->
+            let w = Workspace.demo
+            Expect.equal (names (Workspace.reorder w "p3" -1) "g1") [ "Acme Ltd"; "Acme GmbH"; "Acme Inc" ] "up"
+            Expect.equal (names (Workspace.reorder w "p3" 1) "g1") [ "Acme GmbH"; "Acme Inc"; "Acme Ltd" ] "down"
+            Expect.equal (Workspace.reorder w "p2" -1) w "not past the first"
+            Expect.equal (Workspace.reorder w "p4" 1) w "not past the last"
+            Expect.equal (names (Workspace.reorder w "g5" -1) "") [ "Archive"; "Acme Holding" ] "the top level too"
+            Expect.equal (names (Workspace.reorder w "g5" -1) "g1") [ "Acme GmbH"; "Acme Ltd"; "Acme Inc" ] "and the companies stay in their order"
+            Expect.equal (names (Workspace.reorder w "g5" -1) "g5") [ "Acme GmbH, closed year" ] "and the archive keeps its book"
+        testCase "move puts an entry at the end of another group; not into itself, below itself, or into a project" <| fun () ->
+            let w = Workspace.demo
+            let moved = Workspace.move w "p3" "g5"
+            Expect.equal (names moved "g5") [ "Acme GmbH, closed year"; "Acme Ltd" ] "into the archive"
+            Expect.equal (names moved "g1") [ "Acme GmbH"; "Acme Inc" ] "and out of the holding"
+            Expect.equal (names (Workspace.move w "p3" "") "") [ "Acme Holding"; "Archive"; "Acme Ltd" ] "to the top level"
+            Expect.equal (Workspace.move w "g1" "g1") w "not into itself"
+            let nested, sub = Workspace.add w Group "g1" "Sub"
+            Expect.equal (Workspace.move nested "g1" sub.Id) nested "not into a group below it"
+            Expect.equal (Workspace.move w "p3" "p2") w "not into a project"
+            Expect.equal (Workspace.move w "p3" "g1") w "nor into the group it is in"
+            let w2, _ = Workspace.add w Project "g5" "Acme Ltd"
+            Expect.equal (names (Workspace.move w2 "p3" "g5") "g5") [ "Acme GmbH, closed year"; "Acme Ltd"; "Acme Ltd 2" ] "a name that the new neighbours have is made unique"
+        testCase "home: a group is its own home, a project is at home in its group, nothing is at the top" <| fun () ->
+            Expect.equal (Workspace.home Workspace.demo "g1") "g1" "a group"
+            Expect.equal (Workspace.home Workspace.demo "p4") "g1" "a project"
+            Expect.equal (Workspace.home Workspace.demo "") "" "nothing selected"
+            Expect.equal (Workspace.home Workspace.demo "zz") "" "an id that is not there"
+    ]
+
+let suites = [ ledger; workspace; model; plan; correcting; scene ]

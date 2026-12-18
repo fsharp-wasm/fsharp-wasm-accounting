@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Ledger.fs" />
+    <Compile Include="Workspace.fs" />
     <Compile Include="Planning.fs" />
     <Compile Include="Model.fs" />
     <Compile Include="View.fs" />
