@@ -9,6 +9,8 @@ open FSharp.Gui
 /// `Gfx.now` in the browser, a stopwatch under .NET.
 type App(text: ITextEngine, lines: int, clock: unit -> float) =
     let mutable model = fst (Model.init lines clock)
+    /// what is under the pointer, pressed and focused: one state for everything on the canvas
+    let mutable uiState = UiState.empty
     let mutable version = 0
     let mutable lastMs = 0.0
 
@@ -20,6 +22,9 @@ type App(text: ITextEngine, lines: int, clock: unit -> float) =
     member _.LastUpdateMs = lastMs
 
     member _.Dispatch(msg: Msg) =
+        match msg with
+        | UiMsg u -> uiState <- UiState.update uiState u
+        | _ -> ()
         let t0 = clock ()
         let m', _ = Model.update clock model msg
         lastMs <- clock () - t0
@@ -29,5 +34,5 @@ type App(text: ITextEngine, lines: int, clock: unit -> float) =
     /// The scene of the current model for a canvas of `size`.  A canvas of another size is told to the model first: the table is held inside its window.
     member this.Build(time: float32, size: Vec2) : Scene =
         if size.X <> model.Viewport.X || size.Y <> model.Viewport.Y then this.Dispatch(Resize size)
-        let ui : Ui<Msg> = { Theme = Theme.dark; Text = text; State = model.Ui; Time = time; Lift = UiMsg; Send = this.Dispatch }
+        let ui : Ui<Msg> = { Theme = Theme.dark; Text = text; State = uiState; Time = time; Lift = UiMsg; Send = this.Dispatch }
         View.view ui size model

@@ -64,7 +64,8 @@ type Model =
       /// "pivot", or the id of a detail
       Tab: string
       Viewport: Vec2
-      Ui: UiState
+      /// Shift is held: the host's `UiState` tracks it (one state for everything on the canvas), and tells the table with `UiMsg(UiMsg.Shift _)`
+      Shift: bool
       /// what making the lines and building the cube took, in milliseconds (the host measures)
       GenMs: float
       CubeMs: float }
@@ -290,7 +291,7 @@ module Model =
               Details = []
               Tab = "pivot"
               Viewport = Vec2.create 1280.0f 800.0f
-              Ui = UiState.empty
+              Shift = false
               GenMs = t1 - t0
               CubeMs = t2 - t1 }
         reflow m, Cmd.none
@@ -429,20 +430,20 @@ module Model =
     /// What a key does to the table that is on show.
     let private gridKey (m: Model) (k: string) : Model =
         if m.Tab = "pivot" then
-            match Grid.key (mainFrame m) m.Ui.Shift k m.Main with
+            match Grid.key (mainFrame m) m.Shift k m.Main with
             | Grid.Moved s -> { m with Main = s }
             | Grid.ToggleRow r -> reflow { m with RowOpen = toggle m.RowOpen m.Rows.[r] }
             | Grid.ToggleCol c -> reflow { m with ColOpen = toggle m.ColOpen m.Cols.[c] }
             | Grid.Open(r, c) -> openCell m r c
             | Grid.Ignored -> m
         elif m.Tab = "history" then
-            match Grid.key (historyFrame m) m.Ui.Shift k m.HistoryGrid with
+            match Grid.key (historyFrame m) m.Shift k m.HistoryGrid with
             | Grid.Moved s -> { m with HistoryGrid = s }
             | _ -> m
         else
             match m.Details |> List.tryFind (fun d -> d.Id = m.Tab) with
             | Some d ->
-                (match Grid.key (detailFrame m d) m.Ui.Shift k d.Grid with
+                (match Grid.key (detailFrame m d) m.Shift k d.Grid with
                  | Grid.Moved s -> { m with Details = m.Details |> List.map (fun x -> if x.Id = d.Id then { x with Grid = s } else x) }
                  | _ -> m)
             | None -> m
@@ -468,7 +469,8 @@ module Model =
     let update (clock: unit -> float) (m: Model) (msg: Msg) : Model * Cmd<Msg> =
         let next =
             match msg with
-            | UiMsg u -> { m with Ui = UiState.update m.Ui u }
+            | UiMsg(UiMsg.Shift v) -> { m with Shift = v }
+            | UiMsg _ -> m
             | Resize size -> fit { m with Viewport = size }
             | SetPivot p ->
                 if p = m.Pivot then m
