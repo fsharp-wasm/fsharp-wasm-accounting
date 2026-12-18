@@ -6,7 +6,7 @@ open FSharp.Wasm.Formula
 open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
 open FSharp.Graphics.SceneDsl
-open FSharp.Graphics.Widgets
+open FSharp.Gui
 
 module View =
 

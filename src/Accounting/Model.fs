@@ -5,7 +5,7 @@ open FSharp.Wasm.Frame
 open FSharp.Wasm.Formula
 open FSharp.Wasm.Data
 open FSharp.Graphics.Tea
-open FSharp.Graphics.Widgets
+open FSharp.Gui
 
 /// Two dimensions of the ledger set against each other.
 type Pivot = { Title: string; RowDim: int; ColDim: int }

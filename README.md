@@ -33,7 +33,7 @@ machine this was developed on. A GPU draws faster; compare before and after on o
 
 Why it is fast: a hierarchy is a tree over ordered leaves, so every group is a **contiguous range**, and the cube keeps its matrix of leaves as **prefix sums**: the total of any group of rows over any
 group of columns is four reads, however large the groups are. Turning the table is one pass over the lines. The grid draws only what is in its window, so a table of a million rows
-costs a frame the same as one of eighty. See [`FSharp.Wasm.Frame`](https://github.com/fsharp-wasm/fsharp-wasm-core) and the `Grid` of [`FSharp.Graphics.Widgets`](https://github.com/fsharp-wasm/fsharp-wasm-graphics).
+costs a frame the same as one of eighty. See [`FSharp.Wasm.Frame`](https://github.com/fsharp-wasm/fsharp-wasm-core) and the `Grid` of [`FSharp.Gui`](https://github.com/fsharp-wasm/fsharp-wasm-gui).
 
 ## Use it
 
@@ -53,7 +53,7 @@ costs a frame the same as one of eighty. See [`FSharp.Wasm.Frame`](https://githu
 ## Build and run
 
 ```bash
-git submodule update --init lib/graphics lib/runtime lib/fsharp-wasm-core lib/wasmecto
+git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core lib/wasmecto
 source build/env.sh                      # FSHARP_WASM_CORE_DIR
 
 bash build/test.sh                       # the tests, under .NET
@@ -71,7 +71,7 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 | `src/Accounting.Browser` | the module: the exports that `runtime/gfx.js` calls, and the counts the tests read |
 | `tests/Accounting.Tests` | the ledger, the model and the scene, under .NET |
 | `tests/e2e/grid.mjs`, `tests/perf/grid.mjs` | the compiled module in Chromium: what it does, what it costs |
-| `lib/*` | submodules: graphics (the `Grid` and `Tabs` widgets, the canvas host), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
+| `lib/*` | submodules: graphics (the scene graph, the canvas host), gui (the widgets: `Grid`, `Tabs`, `Tree`, `Shell`), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
 
 ## Not yet
 

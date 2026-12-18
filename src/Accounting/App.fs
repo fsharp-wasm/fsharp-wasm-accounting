@@ -3,7 +3,7 @@ namespace Accounting
 open FSharp.Math
 open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
-open FSharp.Graphics.Widgets
+open FSharp.Gui
 
 /// Hosts the program.  The scene's event handlers call `Dispatch`, which runs `update` at once; the next frame's `Build` draws the new model.  `clock` reads milliseconds: the host's
 /// `Gfx.now` in the browser, a stopwatch under .NET.

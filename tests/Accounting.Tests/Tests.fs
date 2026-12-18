@@ -5,7 +5,7 @@ open FSharp.Wasm.Frame
 open FSharp.Wasm.Formula
 open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
-open FSharp.Graphics.Widgets
+open FSharp.Gui
 open Wasmecto
 open Accounting
 

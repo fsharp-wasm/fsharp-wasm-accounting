@@ -10,3 +10,6 @@
 [submodule "lib/wasmecto"]
 	path = lib/wasmecto
 	url = ../fsharp-wasmecto
+[submodule "lib/gui"]
+	path = lib/gui
+	url = ../fsharp-wasm-gui
