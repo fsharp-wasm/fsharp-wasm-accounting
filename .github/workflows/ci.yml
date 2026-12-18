@@ -7,7 +7,7 @@ on:
 
 env:
   # the compiler the module is built with (a fsharp-wasm revision; replace by a release binary when there is one)
-  COMPILER_REF: 53601f17d64ce0725286435ef3d6721a113d456b
+  COMPILER_REF: bbb0507ac885a02bae9b8a7078b778f1ad1d5def
 
 jobs:
   # The application under .NET: it builds, and its suites pass.
@@ -76,7 +76,7 @@ jobs:
           sudo install -m755 "$RUNNER_TEMP/wasm-tools-${WASM_TOOLS}-x86_64-linux/wasm-tools" /usr/local/bin/wasm-tools
           wasm-tools --version
 
-      - name: Build AccountingGrid.wasm
+      - name: Build AccountingGrid.wasm and AccountingWorkbench.wasm
         env:
           FSHARP_WASM_DIR: ${{ github.workspace }}/compiler
           FSHARP_COMPILER: ${{ github.workspace }}/compiler/vendor/fsharp/artifacts/bin/fsc/Release/net10.0/fsc.dll
@@ -88,9 +88,12 @@ jobs:
           npx playwright install --with-deps chromium
       - name: The grid in Chromium
         run: node tests/e2e/grid.mjs
-
+      - name: The workbench in Chromium
+        run: node tests/e2e/workbench.mjs
 
       - uses: actions/upload-artifact@v7
         with:
-          name: AccountingGrid.wasm
-          path: dist/AccountingGrid.wasm
+          name: wasm-modules
+          path: |
+            dist/AccountingGrid.wasm
+            dist/AccountingWorkbench.wasm
