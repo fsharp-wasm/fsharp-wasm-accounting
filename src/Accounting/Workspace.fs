@@ -1,6 +1,7 @@
 namespace Accounting
 
-/// What an entry of the workspace is: a group holds other entries, a project holds the books of one company.
+/// What an entry of the workspace is: a group holds other entries, a project holds the books of one company.  The cases are named with the type (`Kind.Group`): `Group` is the scene's.
+[<RequireQualifiedAccess>]
 type Kind =
     | Group
     | Project
@@ -38,9 +39,15 @@ module Workspace =
     /// Where an entry made now goes when `id` is selected: in the group itself, or beside a project in the group the project is in.
     let home (w: Workspace) (id: string) : string =
         match find w id with
-        | Some e when e.Kind = Group -> e.Id
+        | Some e when e.Kind = Kind.Group -> e.Id
         | Some e -> e.Parent
         | None -> ""
+
+    /// The groups an entry is in, the nearest first: what has to be open for the entry to be seen.
+    let rec ancestors (w: Workspace) (id: string) : string list =
+        match find w id with
+        | Some e when e.Parent <> "" -> e.Parent :: ancestors w e.Parent
+        | _ -> []
 
     /// The names from the top down to an entry: "Acme Holding / Acme GmbH".
     let path (w: Workspace) (id: string) : string =
@@ -60,13 +67,13 @@ module Workspace =
 
     /// A new entry at the end of a group.  The group must exist (or be the top level, `""`); an unknown one is taken for the top level.
     let add (w: Workspace) (kind: Kind) (parent: string) (name: string) : Workspace * Entry =
-        let parent = (match find w parent with Some p when p.Kind = Group -> parent | _ -> "")
+        let parent = (match find w parent with Some p when p.Kind = Kind.Group -> parent | _ -> "")
         let e =
-            { Id = (if kind = Group then "g" else "p") + string w.Next
-              Name = unique w parent "" (if name.Trim() = "" then (if kind = Group then "New group" else "New project") else name.Trim())
+            { Id = (if kind = Kind.Group then "g" else "p") + string w.Next
+              Name = unique w parent "" (if name.Trim() = "" then (if kind = Kind.Group then "New group" else "New project") else name.Trim())
               Kind = kind
               Parent = parent
-              Lines = (if kind = Project then newLines else 0)
+              Lines = (if kind = Kind.Project then newLines else 0)
               Seed = uint32 w.Next * 2654435761u }
         { Entries = w.Entries @ [ e ]; Next = w.Next + 1 }, e
 
@@ -105,7 +112,7 @@ module Workspace =
     /// An entry into another group (`""`: the top level), at its end.  Not into itself or what is below it, not into a project: those change nothing.
     let move (w: Workspace) (id: string) (target: string) : Workspace =
         match find w id with
-        | Some e when e.Parent <> target && not (List.contains target (subtree w id)) && (target = "" || (match find w target with Some t -> t.Kind = Group | None -> false)) ->
+        | Some e when e.Parent <> target && not (List.contains target (subtree w id)) && (target = "" || (match find w target with Some t -> t.Kind = Kind.Group | None -> false)) ->
             let name' = unique w target id e.Name
             let moved = { e with Parent = target; Name = name' }
             { w with Entries = (w.Entries |> List.filter (fun x -> x.Id <> id)) @ [ moved ] }
@@ -113,12 +120,12 @@ module Workspace =
 
     /// How many projects are in a group and below it, or 1 for a project.
     let projects (w: Workspace) (id: string) : int =
-        subtree w id |> List.filter (fun i -> match find w i with Some e -> e.Kind = Project | None -> false) |> List.length
+        subtree w id |> List.filter (fun i -> match find w i with Some e -> e.Kind = Kind.Project | None -> false) |> List.length
 
     /// Four projects in two groups: a holding with three companies, and an archive.  The first is the ledger of the single-page grid (a million lines of the same seed).
     let demo : Workspace =
-        let g (id: string) (name: string) (parent: string) = { Id = id; Name = name; Kind = Group; Parent = parent; Lines = 0; Seed = 0u }
-        let p (id: string) (name: string) (parent: string) (lines: int) (seed: uint32) = { Id = id; Name = name; Kind = Project; Parent = parent; Lines = lines; Seed = seed }
+        let g (id: string) (name: string) (parent: string) = { Id = id; Name = name; Kind = Kind.Group; Parent = parent; Lines = 0; Seed = 0u }
+        let p (id: string) (name: string) (parent: string) (lines: int) (seed: uint32) = { Id = id; Name = name; Kind = Kind.Project; Parent = parent; Lines = lines; Seed = seed }
         { Entries =
             [ g "g1" "Acme Holding" ""
               p "p2" "Acme GmbH" "g1" 1000000 20261123u

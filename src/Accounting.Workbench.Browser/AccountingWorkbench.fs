@@ -1,0 +1,149 @@
+/// The module that becomes AccountingWorkbench.wasm: the exports are what runtime/gfx.js (`mount`) calls, plus the counts and places that the page's tests read (a canvas has no DOM to read).
+///   start()                         bind the canvas
+///   onResize(w, h, ratio)           CSS size of the canvas and the device pixel ratio
+///   onPointer(kind, x, y, button)   kind 0 down, 1 up, 2 move, 3 leave
+///   onWheel(dx, dy)
+///   onKey(kind)                     kind 0 down, 1 up; the key name is fetched with Gfx.pendingKey
+///   onText()                        what the person typed (the character, as the platform made it), fetched with Gfx.pendingKey; the glue sends characters here and the other keys to onKey
+///   frame(nowMs)                    build, resolve, draw (when the workbench changed, an event was taken: see CanvasHost.Frame)
+module Accounting.Browser.AccountingWorkbench
+
+open FSharp.Math
+open FSharp.Graphics.Core
+open FSharp.Graphics.Scene
+open FSharp.Graphics.Canvas
+open FSharp.Gui
+open Accounting
+
+/// All mutable state of the page, in one object (a module-level `let mutable` is a wasm global; this keeps it together).
+type Page() =
+    let text = CanvasTextEngine() :> ITextEngine
+    let host = CanvasHost text
+    let app = WorkbenchApp(text, Workspace.demo, Gfx.now)
+    let mutable seen = -1
+
+    member _.App = app
+    member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
+    member _.Input(evt: InputEvent) = host.Input evt
+    member _.Size = Vec2.create host.Width host.Height
+    member _.Frame(nowMs: float) =
+        // the workbench changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
+        if app.Version <> seen then
+            seen <- app.Version
+            host.Invalidate()
+        host.Frame(nowMs, false, 0.0f, fun time size -> app.Build(time, size))
+
+    /// The centre of the n-th element of a kind, as the scene is drawn now: where a test clicks.  The kinds: 0 a row of the tree, 1 a tool of the explorer, 2 a tab of a book, 3 the close mark of a tab,
+    /// 4 a button of the question before a delete, 5 an item of the navigation, 6 the name that is typed, 7 the way back from a book to the tree (a compact window).
+    member this.Probe(kind: int, n: int) : Vec2 option =
+        let scene = app.Build(0.0f, this.Size)
+        let nodes = SemanticTree.collect (Resolve.resolve text 10000.0f scene)
+        let wanted (s: Semantics) : bool =
+            match kind with
+            | 0 -> s.Role = Role.TreeItem
+            | 1 -> s.Role = Role.Button && (s.Id.StartsWith "wb/tools/" || s.Id.StartsWith "wb/order/")
+            | 2 -> s.Role = Role.Tab && s.Id.StartsWith "wb/books/" && not (s.Id.StartsWith "wb/books/close/")
+            | 3 -> s.Role = Role.Button && s.Id.StartsWith "wb/books/close/"
+            | 4 -> s.Role = Role.Button && s.Id.StartsWith "wb/confirm/"
+            | 5 -> s.Role = Role.Tab && s.Id.StartsWith "shell/nav/"
+            | 6 -> s.Role = Role.TextBox && s.Id = "wb/name"
+            | _ -> s.Role = Role.Button && s.Id.StartsWith "wb/back/"
+        let found = nodes |> Array.filter (fun n -> wanted n.Info && n.Visible)
+        if n < 0 || n >= found.Length then None
+        else
+            let b = found.[n].Bounds
+            Some(Vec2.create (b.X + b.W * 0.5f) (b.Y + b.H * 0.5f))
+
+let private page = Page()
+
+[<CompiledName("start")>]
+let start () : unit = Gfx.init "gfx"
+
+[<CompiledName("onResize")>]
+let onResize (w: float) (h: float) (ratio: float) : unit = page.Resize(float32 w, float32 h, float32 ratio)
+
+[<CompiledName("onPointer")>]
+let onPointer (kind: int) (x: float) (y: float) (button: int) : unit =
+    let p = Vec2.create (float32 x) (float32 y)
+    let evt =
+        match kind with
+        | 0 -> PointerDown(p, button)
+        | 1 -> PointerUp(p, button)
+        | 2 -> PointerMove p
+        | _ -> PointerLeave p
+    page.Input evt |> ignore
+
+[<CompiledName("onWheel")>]
+let onWheel (dx: float) (dy: float) : unit = page.Input(Scroll(Vec2.create (float32 dx) (float32 dy))) |> ignore
+
+[<CompiledName("onKey")>]
+let onKey (kind: int) : unit =
+    let key = Gfx.pendingKey ()
+    page.Input(if kind = 0 then KeyDown key else KeyUp key) |> ignore
+
+[<CompiledName("onText")>]
+let onText () : unit = page.Input(TextInput(Gfx.pendingKey ())) |> ignore
+
+[<CompiledName("frame")>]
+let frame (nowMs: float) : unit = page.Frame nowMs
+
+// ── what the page's tests read ─────────────────────────────────────────────
+
+/// How many projects there are in the tree, how many rows of it are on show, and which of them is selected (-1: none).
+[<CompiledName("projects")>]
+let projects () : int = Workspace.projects page.App.Workbench.Space ""
+
+[<CompiledName("rowsShown")>]
+let rowsShown () : int =
+    let wb = page.App.Workbench
+    (Tree.rows (Workbench.isOpen wb) (Workbench.nodes wb.Space)).Length
+
+[<CompiledName("selectedRow")>]
+let selectedRow () : int =
+    let wb = page.App.Workbench
+    Tree.indexOf (Tree.rows (Workbench.isOpen wb) (Workbench.nodes wb.Space)) wb.Selected
+
+/// The books that are open, the place of the one on show among them (-1: none), and how many journal lines it holds (-1: none).
+[<CompiledName("booksOpen")>]
+let booksOpen () : int = page.App.Workbench.Books.Length
+
+[<CompiledName("activeBook")>]
+let activeBook () : int =
+    let wb = page.App.Workbench
+    match wb.Books |> List.tryFindIndex (fun b -> b.Project = wb.Active) with
+    | Some i -> i
+    | None -> -1
+
+[<CompiledName("activeLines")>]
+let activeLines () : int =
+    let wb = page.App.Workbench
+    match Workbench.book wb wb.Active with
+    | Some b -> b.Ledger.Facts.Count
+    | None -> -1
+
+/// The name of the entry that is selected, a character at a time (a module cannot hand a string to its host: the length, then the UTF-16 unit at an index; -1 when there is none).
+[<CompiledName("nameLength")>]
+let nameLength () : int = match Workbench.selected page.App.Workbench with Some e -> e.Name.Length | None -> -1
+
+[<CompiledName("nameAt")>]
+let nameAt (i: int) : int =
+    match Workbench.selected page.App.Workbench with
+    | Some e when i >= 0 && i < e.Name.Length -> int e.Name.[i]
+    | _ -> -1
+
+/// 1 while a name is being typed, and how many characters have been typed (-1 when none is).
+[<CompiledName("renaming")>]
+let renaming () : int = match page.App.Workbench.Renaming with Some r -> r.Text.Length | None -> -1
+
+[<CompiledName("deleting")>]
+let deleting () : bool = page.App.Workbench.Deleting <> ""
+
+/// Where the n-th element of a kind is (see `Page.Probe`): the x and the y of its centre, in canvas pixels, -1 when there is no such element.
+[<CompiledName("probeX")>]
+let probeX (kind: int) (n: int) : float = match page.Probe(kind, n) with Some p -> float p.X | None -> -1.0
+
+[<CompiledName("probeY")>]
+let probeY (kind: int) (n: int) : float = match page.Probe(kind, n) with Some p -> float p.Y | None -> -1.0
+
+[<CompiledName("updateMs")>]
+let updateMs () : float = page.App.LastUpdateMs

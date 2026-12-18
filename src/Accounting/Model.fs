@@ -264,10 +264,11 @@ module Model =
                 Details = []
                 Tab = "pivot" }
 
-    /// A fresh application over `lines` journal lines.  `clock` reads milliseconds (the host's `Gfx.now`, a Stopwatch under .NET): it times the two steps that cost something.
-    let init (lines: int) (clock: unit -> float) : Model * Cmd<Msg> =
+    /// A fresh application over `lines` journal lines made from `seed` (a ledger of its own: two seeds are two companies).  `clock` reads milliseconds (the host's `Gfx.now`, a Stopwatch under .NET):
+    /// it times the two steps that cost something.
+    let initWith (lines: int) (seed: uint32) (clock: unit -> float) : Model * Cmd<Msg> =
         let t0 = clock ()
-        let facts = Ledger.facts lines 20261123u
+        let facts = Ledger.facts lines seed
         let t1 = clock ()
         let g = Planning.create facts Ledger.formulas
         let cube = g.Cube.Peek
@@ -295,6 +296,9 @@ module Model =
               GenMs = t1 - t0
               CubeMs = t2 - t1 }
         reflow m, Cmd.none
+
+    /// The ledger of the single-page grid: the seed that its screenshots and tests have always had.
+    let init (lines: int) (clock: unit -> float) : Model * Cmd<Msg> = initWith lines 20261123u clock
 
     let private detailTitle (m: Model) (rowNode: int) (colNode: int) : string =
         let short (s: string) = if s.Length > 18 then s.Substring(0, 17) + "…" else s

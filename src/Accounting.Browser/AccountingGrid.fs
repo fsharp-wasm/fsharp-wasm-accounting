@@ -4,6 +4,7 @@
 ///   onPointer(kind, x, y, button)   kind 0 down, 1 up, 2 move, 3 leave
 ///   onWheel(dx, dy)
 ///   onKey(kind)                     kind 0 down, 1 up; the key name is fetched with Gfx.pendingKey
+///   onText()                        what the person typed (the character, as the platform made it), fetched with Gfx.pendingKey; the glue sends characters here and the other keys to onKey
 ///   frame(nowMs)                    build, resolve, draw (when the model changed, an event was taken: see CanvasHost.Frame)
 ///   lines()                         how many journal lines there are
 ///   generatedMs(), pivotMs()        what making the lines and the last turn of the table took
@@ -63,6 +64,9 @@ let onWheel (dx: float) (dy: float) : unit = page.Input(Scroll(Vec2.create (floa
 let onKey (kind: int) : unit =
     let key = Gfx.pendingKey ()
     page.Input(if kind = 0 then KeyDown key else KeyUp key) |> ignore
+
+[<CompiledName("onText")>]
+let onText () : unit = page.Input(TextInput(Gfx.pendingKey ())) |> ignore
 
 [<CompiledName("lines")>]
 let lines () : int = page.App.Model.Facts.Count

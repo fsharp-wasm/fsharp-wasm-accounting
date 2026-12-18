@@ -106,7 +106,8 @@ module View =
                + " (ran " + Format.count (int64 r.Ran) + " of " + Format.count (int64 r.Reached) + " reached)"
            | None -> "")
 
-    let view (ui: Ui<Msg>) (size: Vec2) (m: Model) : Scene =
+    /// The ledger as a page of `size`, under the heading `title`: the page of the single-page grid, and of every book of the workbench.  It has no root of its own (the keys are the host's).
+    let page (ui: Ui<Msg>) (title: string) (size: Vec2) (m: Model) : Scene =
         let th = ui.Theme
         let pad = Layout.pad
         // `size` is an operation of the builders below
@@ -122,20 +123,22 @@ module View =
         let strip =
             Tabs.viewNamed ui "tabs" "Tables"
                 { Tabs.make tabs m.Tab (fun id -> ui.Send(Select id)) with Width = r.W; OnClose = fun id -> ui.Send(Close id) }
-        let page =
-            Group [
-                rectangle { bounds 0.0f 0.0f width height; fill th.Background }
-                shift pad Layout.titleY (Label.view ui Label.Title "Accounting grid")
-                caption ui pad Layout.pivotsY "Pivot"
-                buttons ui (pad + 64.0f) Layout.pivotsY pivots
-                caption ui pad Layout.measuresY "Measure"
-                buttons ui (pad + 64.0f) Layout.measuresY measures
-                buttons ui (width - pad - foldW) Layout.measuresY
-                    [ ("fold-open", "Open all", false, (fun () -> ui.Send(Fold true))); ("fold-close", "Fold all", false, (fun () -> ui.Send(Fold false))) ]
-                caption ui pad Layout.formulaY "Plan"
-                formulaBar ui m (pad + 64.0f) Layout.formulaY (width - 2.0f * pad - 64.0f)
-                shift pad Layout.tabsY strip
-                shift r.X r.Y (table ui m)
-                shift pad (height - Layout.statusH - 4.0f) (Label.view ui Label.Caption (status m))
-            ]
-        Ui.root ui (fun k -> ui.Send(Key k)) page
+        Group [
+            rectangle { bounds 0.0f 0.0f width height; fill th.Background }
+            shift pad Layout.titleY (Label.view ui Label.Title title)
+            caption ui pad Layout.pivotsY "Pivot"
+            buttons ui (pad + 64.0f) Layout.pivotsY pivots
+            caption ui pad Layout.measuresY "Measure"
+            buttons ui (pad + 64.0f) Layout.measuresY measures
+            buttons ui (width - pad - foldW) Layout.measuresY
+                [ ("fold-open", "Open all", false, (fun () -> ui.Send(Fold true))); ("fold-close", "Fold all", false, (fun () -> ui.Send(Fold false))) ]
+            caption ui pad Layout.formulaY "Plan"
+            formulaBar ui m (pad + 64.0f) Layout.formulaY (width - 2.0f * pad - 64.0f)
+            shift pad Layout.tabsY strip
+            shift r.X r.Y (table ui m)
+            shift pad (height - Layout.statusH - 4.0f) (Label.view ui Label.Caption (status m))
+        ]
+
+    /// The single-page grid: the page under its own heading, and the keys of the table.
+    let view (ui: Ui<Msg>) (size: Vec2) (m: Model) : Scene =
+        Ui.rootText ui (fun k -> ui.Send(Key k)) (fun t -> ui.Send(Key t)) (page ui "Accounting grid" size m)
