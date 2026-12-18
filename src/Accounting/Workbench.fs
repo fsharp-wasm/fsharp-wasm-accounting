@@ -491,7 +491,7 @@ module Workbench =
           Lift = Gui
           Unlift = (function Gui u -> Some u | _ -> None)
           Focus = focusRequest
-          Theme = themeFor
+          Theme = fun size _ -> themeFor size
           Fit =
             (fun size wb ->
                 let page = bookSize (themeFor size) size
