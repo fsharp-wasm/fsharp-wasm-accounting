@@ -16,6 +16,20 @@ Actual, Budget and the variance between them, and opens **the lines behind any c
 
 ![The journal lines behind a cell, in a tab](docs/images/accounting-grid-lines.png)
 
+## The workbench: a tree of projects
+
+`web/workbench.html` puts the same ledger into the application shell of [`FSharp.Gui`](https://github.com/fsharp-wasm/fsharp-wasm-gui): on the left a **tree of projects** (groups, and the companies in them), on the right
+the **books** that are open, one tab each, every one the whole grid above with a ledger of its own. A click on a project opens its book (made from the project's seed, so the same project is the same ledger every time) and a
+click on the project again shows it; closing a tab closes the book, not the project.
+
+- The tools above the tree work on what is selected: **New project**, **New group** (into the selected group, or beside the selected project), **Rename** (**F2**), **Delete** (**Delete**; it asks first, and **Escape** says no),
+  and **Move up**, **Move down**, **Move into the group above**, **Move out of its group**. Every tool is on a toolbar, so Left, Right, Home and End walk them; each one that cannot work now is off.
+- A name that is asked for starts out selected: the first character typed replaces it. The module hears text as text (an umlaut, `@` on a German keyboard), not as keys.
+- On a phone (a window narrower than 640 px) there is one pane at a time, the tree or the book, with a way back from the book; a target is as large as a finger (44 px).
+- The workspace is a value (`Workspace`: ids that are never used again, unique names among neighbours, the move of a group into itself refused) and the window is another (`Workbench`), so both are tested without a browser.
+
+![The workbench: the tree of projects, the book of one of them in a tab](docs/images/accounting-workbench.png)
+
 ## What it costs
 
 Measured 2026-11-24 in a headless Chromium **without a GPU** (software rasterisation; `node tests/perf/grid.mjs`, three runs, the figures are medians of the best-agreeing run), on the
@@ -57,9 +71,10 @@ git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-cor
 source build/env.sh                      # FSHARP_WASM_CORE_DIR
 
 bash build/test.sh                       # the tests, under .NET
-bash build/build.sh                      # compile to WebAssembly GC: dist/AccountingGrid.wasm
-bash build/serve.sh                      # http://127.0.0.1:8080/web/
-node tests/e2e/grid.mjs                  # the module driven in Chromium (npm install first)
+bash build/build.sh                      # compile to WebAssembly GC: dist/AccountingGrid.wasm and dist/AccountingWorkbench.wasm (or: build.sh grid | workbench)
+bash build/serve.sh                      # http://127.0.0.1:8080/web/ (the grid) and /web/workbench.html (the workbench)
+node tests/e2e/grid.mjs                  # the grid driven in Chromium (npm install first)
+node tests/e2e/workbench.mjs             # the workbench driven in Chromium
 node tests/perf/grid.mjs                 # what it costs, as above
 ```
 
@@ -67,15 +82,18 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 
 | path | what it is |
 |---|---|
-| `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Model` (pivots, folding, tabs, keys, editing), `View`, `App` |
-| `src/Accounting.Browser` | the module: the exports that `runtime/gfx.js` calls, and the counts the tests read |
-| `tests/Accounting.Tests` | the ledger, the model and the scene, under .NET |
-| `tests/e2e/grid.mjs`, `tests/perf/grid.mjs` | the compiled module in Chromium: what it does, what it costs |
+| `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Model` (pivots, folding, tabs, keys, editing), `View` (`page` is a ledger as a page of a window, `view` the single page), `App`, `Workspace` (the tree of projects as a value), `Workbench` (the shell, the explorer, the books) |
+| `src/Accounting.Browser`, `src/Accounting.Workbench.Browser` | the modules: the exports that `runtime/gfx.js` calls, and the counts and places the tests read |
+| `tests/Accounting.Tests` | the ledger, the model, the workspace, the workbench and the scene, under .NET |
+| `tests/e2e/grid.mjs`, `tests/e2e/workbench.mjs`, `tests/perf/grid.mjs` | the compiled modules in Chromium: what they do, what the grid costs |
 | `lib/*` | submodules: graphics (the scene graph, the canvas host), gui (the widgets: `Grid`, `Tabs`, `Tree`, `Shell`), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
 
 ## Not yet
 
 - The ledger is made up (a seed makes the same million lines every time); nothing is read from a file or a server yet.
+- The workspace (the tree, the names, which books are open) is in the browser's memory and gone with the page; keeping it belongs to the offline data layer of the platform, which is not there yet.
+- The page of a ledger is laid out for a desktop: on a phone the pivot and measure buttons run past the width of the window and are clipped, as they are on the single page. The tree and the way between tree and book are made for it.
+- The arrow keys walk the tree beyond the part that is on show without scrolling to the row.
 - Only the Budget measure of accounts by periods is written; a plan by cost centre (the cells are per account and month) is not there. The plan is in the browser's memory: there is no file or server to keep it, though every step
   is a patch (`FSharp.Wasm.Graph`) that could be sent.
 - The plan is one mutable graph that the models of a run share (an earlier model sees the later steps): the loop only moves forward, and the tape and the undo are what go back.
@@ -88,7 +106,7 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 Welcome. [CONTRIBUTING](https://github.com/fsharp-wasm/.github/blob/develop/CONTRIBUTING.md) is the organisation's guide and [AGENTS.md](AGENTS.md) says how the platform is worked on (the compiler comes first: a fault found here
 is fixed in the compiler, not worked around here).
 
-- **Run the tests:** `bash build/test.sh` (under .NET); `node tests/e2e/grid.mjs` for the compiled module in Chromium.
+- **Run the tests:** `bash build/test.sh` (under .NET); `node tests/e2e/grid.mjs` and `node tests/e2e/workbench.mjs` for the compiled modules in Chromium.
 - **A good first contribution:** A measure or a formula over the ledger, with a test against a hand-computed answer. Issues labelled [`good first issue`](https://github.com/fsharp-wasm/fsharp-wasm-accounting/labels/good%20first%20issue) are the places to start.
 - **A change** goes to `develop` as a pull request, with a test that fails without it. Open an issue first for anything larger than a fix.
 
