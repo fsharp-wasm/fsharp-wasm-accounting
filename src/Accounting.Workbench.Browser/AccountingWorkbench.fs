@@ -19,7 +19,7 @@ open Accounting
 type Page() =
     let text = CanvasTextEngine() :> ITextEngine
     let host = CanvasHost text
-    let app = WorkbenchApp(text, Workspace.demo, Gfx.now)
+    let app = Workbench.start text Workspace.demo Gfx.now
     let mutable seen = -1
 
     member _.App = app
@@ -91,52 +91,52 @@ let frame (nowMs: float) : unit = page.Frame nowMs
 
 /// How many projects there are in the tree, how many rows of it are on show, and which of them is selected (-1: none).
 [<CompiledName("projects")>]
-let projects () : int = Workspace.projects page.App.Workbench.Space ""
+let projects () : int = Workspace.projects page.App.Model.Space ""
 
 [<CompiledName("rowsShown")>]
 let rowsShown () : int =
-    let wb = page.App.Workbench
+    let wb = page.App.Model
     (Tree.rows (Workbench.isOpen wb) (Workbench.nodes wb.Space)).Length
 
 [<CompiledName("selectedRow")>]
 let selectedRow () : int =
-    let wb = page.App.Workbench
+    let wb = page.App.Model
     Tree.indexOf (Tree.rows (Workbench.isOpen wb) (Workbench.nodes wb.Space)) wb.Selected
 
 /// The books that are open, the place of the one on show among them (-1: none), and how many journal lines it holds (-1: none).
 [<CompiledName("booksOpen")>]
-let booksOpen () : int = page.App.Workbench.Books.Length
+let booksOpen () : int = page.App.Model.Books.Length
 
 [<CompiledName("activeBook")>]
 let activeBook () : int =
-    let wb = page.App.Workbench
+    let wb = page.App.Model
     match wb.Books |> List.tryFindIndex (fun b -> b.Project = wb.Active) with
     | Some i -> i
     | None -> -1
 
 [<CompiledName("activeLines")>]
 let activeLines () : int =
-    let wb = page.App.Workbench
+    let wb = page.App.Model
     match Workbench.book wb wb.Active with
     | Some b -> b.Ledger.Facts.Count
     | None -> -1
 
 /// The name of the entry that is selected, a character at a time (a module cannot hand a string to its host: the length, then the UTF-16 unit at an index; -1 when there is none).
 [<CompiledName("nameLength")>]
-let nameLength () : int = match Workbench.selected page.App.Workbench with Some e -> e.Name.Length | None -> -1
+let nameLength () : int = match Workbench.selected page.App.Model with Some e -> e.Name.Length | None -> -1
 
 [<CompiledName("nameAt")>]
 let nameAt (i: int) : int =
-    match Workbench.selected page.App.Workbench with
+    match Workbench.selected page.App.Model with
     | Some e when i >= 0 && i < e.Name.Length -> int e.Name.[i]
     | _ -> -1
 
 /// 1 while a name is being typed, and how many characters have been typed (-1 when none is).
 [<CompiledName("renaming")>]
-let renaming () : int = match page.App.Workbench.Renaming with Some r -> r.Text.Length | None -> -1
+let renaming () : int = match page.App.Model.Renaming with Some r -> r.Text.Length | None -> -1
 
 [<CompiledName("deleting")>]
-let deleting () : bool = page.App.Workbench.Deleting <> ""
+let deleting () : bool = page.App.Model.Deleting <> ""
 
 /// Where the n-th element of a kind is (see `Page.Probe`): the x and the y of its centre, in canvas pixels, -1 when there is no such element.
 [<CompiledName("probeX")>]

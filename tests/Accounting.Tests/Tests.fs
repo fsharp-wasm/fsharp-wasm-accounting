@@ -361,7 +361,7 @@ let scene =
     testList "Scene" [
         testCase "the page is built: a table with its name and the selected cell, a strip of tabs, the buttons" <| fun () ->
             let text = TextEngine.approximate
-            let app = App(text, 5000, clock)
+            let app = App.create text 5000 clock
             let build () = app.Build(0.0f, Vec2.create 1280.0f 800.0f)
             let nodes = SemanticTree.walk (build ())
             let grid = nodes |> Array.find (fun s -> s.Role = Role.Grid)
@@ -377,14 +377,14 @@ let scene =
             Expect.equal tabs.Length 3 "the pivot, the history and the lines of the cell"
             Expect.isTrue (tabs |> Array.exists (fun s -> s.Selected && s.Name <> "Pivot")) "the new tab is the one on show"
         testCase "the History tab is a table of its own, and builds with no step on the tape too" <| fun () ->
-            let app = App(TextEngine.approximate, 5000, clock)
+            let app = App.create TextEngine.approximate 5000 clock
             let build () = SemanticTree.walk (app.Build(0.0f, Vec2.create 1280.0f 800.0f))
             app.Dispatch(Select "history")
             let empty = build () |> Array.find (fun s -> s.Role = Role.Grid)
             Expect.stringContains empty.Name "History of the plan" "named"
             Expect.isTrue (build () |> Array.exists (fun s -> s.Role = Role.Tab && s.Name = "History" && s.Selected)) "the History tab is selected"
         testCase "a canvas of another size is told to the model" <| fun () ->
-            let app = App(TextEngine.approximate, 1000, clock)
+            let app = App.create TextEngine.approximate 1000 clock
             app.Build(0.0f, Vec2.create 900.0f 600.0f) |> ignore
             Expect.equal app.Model.Viewport (Vec2.create 900.0f 600.0f) "the size"
     ]
@@ -596,9 +596,9 @@ let private small : Workspace =
 let private wide = Vec2.create 1280.0f 800.0f
 let private phone = Vec2.create 390.0f 800.0f
 
-let private isOpenGroup (app: WorkbenchApp) (id: string) : bool = Workbench.isOpen app.Workbench id
+let private isOpenGroup (app: WorkbenchApp) (id: string) : bool = Workbench.isOpen app.Model id
 
-let private newApp () = WorkbenchApp(TextEngine.approximate, small, clock)
+let private newApp () = Workbench.start TextEngine.approximate small clock
 
 /// A frame of the workbench: the app builds for the window, so that what the host would do is done.
 let private nodesOf (app: WorkbenchApp) (window: Vec2) : Semantics[] = SemanticTree.walk (app.Build(0.0f, window))
@@ -609,8 +609,8 @@ let private rowsOf (app: WorkbenchApp) (window: Vec2) : string list =
 let private tabsOf (app: WorkbenchApp) (window: Vec2) : string list =
     nodesOf app window |> Array.filter (fun s -> s.Role = Role.Tab && s.Id.StartsWith "wb/books/") |> Array.map (fun s -> s.Name) |> List.ofArray
 
-let private openBooks (app: WorkbenchApp) : string list = app.Workbench.Books |> List.map (fun b -> b.Project)
-let private entryNames (app: WorkbenchApp) (parent: string) : string list = Workspace.children app.Workbench.Space parent |> List.map (fun e -> e.Name)
+let private openBooks (app: WorkbenchApp) : string list = app.Model.Books |> List.map (fun b -> b.Project)
+let private entryNames (app: WorkbenchApp) (parent: string) : string list = Workspace.children app.Model.Space parent |> List.map (fun e -> e.Name)
 
 /// Type a text the way a person does: one key at a time.
 let private typeIn (app: WorkbenchApp) (text: string) =
@@ -647,27 +647,27 @@ let workbench =
             let app = newApp ()
             app.Dispatch(Pick "p3")
             Expect.equal (openBooks app) [ "p3" ] "one book"
-            Expect.equal app.Workbench.Active "p3" "on show"
+            Expect.equal app.Model.Active "p3" "on show"
             Expect.equal (tabsOf app wide) [ "Acme Ltd" ] "a tab named after the project"
             let grid = nodesOf app wide |> Array.find (fun s -> s.Role = Role.Grid)
             Expect.stringContains grid.Name "Accounts × Periods" "the ledger of the single-page grid"
             app.Dispatch(Pick "p4")
             Expect.equal (tabsOf app wide) [ "Acme Ltd"; "Acme Inc" ] "two tabs, in the order they were opened"
             app.Dispatch(Show "p3")
-            Expect.equal app.Workbench.Active "p3" "back to the first"
-            Expect.equal app.Workbench.Selected "p3" "and it is selected in the tree"
+            Expect.equal app.Model.Active "p3" "back to the first"
+            Expect.equal app.Model.Selected "p3" "and it is selected in the tree"
             app.Dispatch(Pick "p3")
             Expect.equal (openBooks app) [ "p3"; "p4" ] "a project that is open is not opened again"
             app.Dispatch(CloseBook "p3")
             Expect.equal (openBooks app) [ "p4" ] "closed"
-            Expect.equal app.Workbench.Active "p4" "the one that is left is on show"
+            Expect.equal app.Model.Active "p4" "the one that is left is on show"
             app.Dispatch(CloseBook "p4")
-            Expect.equal app.Workbench.Active "" "none"
+            Expect.equal app.Model.Active "" "none"
             Expect.isFalse (nodesOf app wide |> Array.exists (fun s -> s.Role = Role.Grid)) "no ledger again"
         testCase "a group is selected, not opened; its mark closes it and takes its rows out of the tree" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "g1")
-            Expect.equal app.Workbench.Selected "g1" "selected"
+            Expect.equal app.Model.Selected "g1" "selected"
             Expect.equal (openBooks app) [] "a group has no book"
             app.Dispatch(Flip "g1")
             Expect.equal (rowsOf app wide) [ "Acme Holding"; "Archive"; "Acme GmbH, closed year" ] "the holding is closed"
@@ -677,7 +677,7 @@ let workbench =
             let app = newApp ()
             app.Dispatch(Pick "p3")
             app.Dispatch(Pick "p4")
-            let ledger id = (app.Workbench.Books |> List.find (fun b -> b.Project = id)).Ledger
+            let ledger id = (app.Model.Books |> List.find (fun b -> b.Project = id)).Ledger
             Expect.notEqual (Cube.value (ledger "p3").Cube 0 0 0) (Cube.value (ledger "p4").Cube 0 0 0) "two companies"
             app.Dispatch(InBook("p4", SetPivot 1))
             Expect.equal (ledger "p4").Pivot 1 "the book that was told"
@@ -688,31 +688,31 @@ let workbench =
             app.Build(0.0f, wide) |> ignore
             let theme = Workbench.themeFor wide
             let size = Workbench.bookSize theme wide
-            Expect.equal (app.Workbench.Books.Head.Ledger.Viewport) size "at the size of the page"
+            Expect.equal (app.Model.Books.Head.Ledger.Viewport) size "at the size of the page"
             Expect.isTrue (size.X < wide.X - 224.0f && size.Y < wide.Y - 52.0f - 28.0f) "less than the window: the navigation, the tree, the header and the status bar are in it"
             let narrower = Vec2.create 1000.0f 640.0f
             app.Build(0.0f, narrower) |> ignore
-            Expect.equal (app.Workbench.Books.Head.Ledger.Viewport) (Workbench.bookSize (Workbench.themeFor narrower) narrower) "and the book follows the window"
+            Expect.equal (app.Model.Books.Head.Ledger.Viewport) (Workbench.bookSize (Workbench.themeFor narrower) narrower) "and the book follows the window"
             app.Dispatch(Pick "p4")
             app.Build(0.0f, narrower) |> ignore
-            Expect.equal (app.Workbench.Books |> List.map (fun b -> b.Ledger.Viewport) |> List.distinct).Length 1 "a book that is opened later has the size of the others"
+            Expect.equal (app.Model.Books |> List.map (fun b -> b.Ledger.Viewport) |> List.distinct).Length 1 "a book that is opened later has the size of the others"
         testCase "rename: F2 in the explorer, type, Enter; the tab follows; a neighbour's name is made unique; Escape leaves the name" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p3")
             app.Dispatch(WbKey("F2", true))
-            Expect.equal app.Workbench.Renaming (Some { Target = "p3"; Text = "Acme Ltd"; Selected = true }) "the name is in the field, all of it selected"
+            Expect.equal app.Model.Renaming (Some { Target = "p3"; Text = "Acme Ltd"; Selected = true }) "the name is in the field, all of it selected"
             Expect.equal app.State.Focus (Some "wb/name") "and the field has the focus"
             typeIn app "Acme Limited"
-            Expect.equal app.Workbench.Renaming (Some { Target = "p3"; Text = "Acme Limited"; Selected = false }) "the first character replaced the name, the others follow it"
+            Expect.equal app.Model.Renaming (Some { Target = "p3"; Text = "Acme Limited"; Selected = false }) "the first character replaced the name, the others follow it"
             app.Dispatch(WbKey("Backspace", true))
             typeIn app "d"
             app.Dispatch(WbKey("Enter", true))
-            Expect.equal app.Workbench.Renaming None "over"
+            Expect.equal app.Model.Renaming None "over"
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Acme Limited"; "Acme Inc" ] "renamed in its place"
             Expect.equal (tabsOf app wide) [ "Acme Limited" ] "the tab has the new name"
             app.Dispatch(BeginRename)
             app.Dispatch(WbKey("Backspace", true))
-            Expect.equal (app.Workbench.Renaming |> Option.map (fun r -> r.Text)) (Some "") "Backspace takes all of a selected name away"
+            Expect.equal (app.Model.Renaming |> Option.map (fun r -> r.Text)) (Some "") "Backspace takes all of a selected name away"
             typeIn app "Acme Inc"
             app.Dispatch(WbKey("Enter", true))
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Acme Inc 2"; "Acme Inc" ] "a name of a neighbour"
@@ -725,35 +725,35 @@ let workbench =
             let app = newApp ()
             app.Dispatch(Pick "p3")
             app.Dispatch(WbText("x", true))
-            Expect.equal app.Workbench.Renaming None "no name is typed: the explorer takes no text"
+            Expect.equal app.Model.Renaming None "no name is typed: the explorer takes no text"
             app.Dispatch(BeginRename)
             app.Dispatch(WbText("Z", true))
             app.Dispatch(WbText("ü", true))
             app.Dispatch(WbText("@", true))
             app.Dispatch(WbText("\n", true))
-            Expect.equal (app.Workbench.Renaming |> Option.map (fun r -> r.Text, r.Selected)) (Some("Zü@", false)) "the first replaced the name, the others follow, a line feed is not text"
+            Expect.equal (app.Model.Renaming |> Option.map (fun r -> r.Text, r.Selected)) (Some("Zü@", false)) "the first replaced the name, the others follow, a line feed is not text"
             app.Dispatch(WbKey("Enter", true))
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Zü@"; "Acme Inc" ] "kept"
         testCase "while a name is typed the keys are the name's: they do not reach the ledger, and another row commits it" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p3")
-            let selected = app.Workbench.Books.Head.Ledger.Main.Selected
+            let selected = app.Model.Books.Head.Ledger.Main.Selected
             app.Dispatch(BeginRename)
             app.Dispatch(WbKey("Down", false))
-            Expect.equal app.Workbench.Books.Head.Ledger.Main.Selected selected "the table did not move"
+            Expect.equal app.Model.Books.Head.Ledger.Main.Selected selected "the table did not move"
             typeIn app "Ltd!"
             app.Dispatch(Pick "p4")
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Ltd!"; "Acme Inc" ] "choosing another row applied the name"
-            Expect.equal app.Workbench.Renaming None "over"
-            Expect.equal app.Workbench.Active "p4" "and the other project is open"
+            Expect.equal app.Model.Renaming None "over"
+            Expect.equal app.Model.Active "p4" "and the other project is open"
         testCase "new project and new group: in the group that is selected, or beside the project, selected, and waiting for a name" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p3")
             app.Dispatch(AddProject)
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Acme Ltd"; "Acme Inc"; "New project" ] "beside the project, at the end of its group"
-            Expect.equal app.Workbench.Renaming (Some { Target = "p7"; Text = "New project"; Selected = true }) "its name is asked for: the first character typed replaces the one it has"
+            Expect.equal app.Model.Renaming (Some { Target = "p7"; Text = "New project"; Selected = true }) "its name is asked for: the first character typed replaces the one it has"
             Expect.equal (openBooks app) [ "p3"; "p7" ] "its book is open"
-            Expect.equal app.Workbench.Active "p7" "and on show"
+            Expect.equal app.Model.Active "p7" "and on show"
             app.Dispatch(AddGroup)
             Expect.equal (entryNames app "g1").Length 4 "nothing is added while a name is typed"
             app.Dispatch(WbKey("Enter", true))
@@ -762,9 +762,9 @@ let workbench =
             Expect.equal (entryNames app "g5") [ "Acme GmbH, closed year"; "New group" ] "in the group that is selected"
             app.Dispatch(WbKey("Escape", true))
             Expect.isTrue (isOpenGroup app "g5") "the group it is in is open, so that the new entry is seen"
-            Expect.equal app.Workbench.Selected "g8" "and it is selected"
+            Expect.equal app.Model.Selected "g8" "and it is selected"
             app.Dispatch(Pick "")
-            Expect.equal app.Workbench.Selected "g8" "a row that is not there selects nothing"
+            Expect.equal app.Model.Selected "g8" "a row that is not there selects nothing"
         testCase "delete asks first: Cancel and Escape leave everything, a second Delete or the button takes the entry and what is in it, and the books of those" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p2")
@@ -772,13 +772,13 @@ let workbench =
             app.Dispatch(Pick "p6")
             app.Dispatch(Pick "g1")
             app.Dispatch(WbKey("Delete", true))
-            Expect.equal app.Workbench.Deleting "g1" "it asks"
+            Expect.equal app.Model.Deleting "g1" "it asks"
             Expect.equal app.State.Focus (Some "wb/confirm/cancel") "with the safe button focused"
             let said = nodesOf app wide |> Array.find (fun s -> s.Id = "wb/confirm")
             Expect.stringContains said.Name "Acme Holding" "it says which"
             Expect.equal (rowsOf app wide).Length 6 "nothing has gone"
             app.Dispatch(WbKey("Escape", true))
-            Expect.equal app.Workbench.Deleting "" "Escape"
+            Expect.equal app.Model.Deleting "" "Escape"
             app.Dispatch(AskDelete)
             app.Dispatch(CancelDelete)
             Expect.equal (rowsOf app wide).Length 6 "Cancel"
@@ -786,18 +786,18 @@ let workbench =
             app.Dispatch(WbKey("Delete", true))
             Expect.equal (rowsOf app wide) [ "Archive"; "Acme GmbH, closed year" ] "the holding and its three companies went"
             Expect.equal (openBooks app) [ "p6" ] "and the books of the companies that were open"
-            Expect.equal app.Workbench.Active "p6" "the one that is left is on show"
-            Expect.equal app.Workbench.Selected "" "nothing is selected"
-            Expect.equal app.Workbench.Deleting "" "the question is over"
+            Expect.equal app.Model.Active "p6" "the one that is left is on show"
+            Expect.equal app.Model.Selected "" "nothing is selected"
+            Expect.equal app.Model.Deleting "" "the question is over"
         testCase "move up and down, into the group above, out of its group; each tool says whether it can" <| fun () ->
             let app = newApp ()
-            Expect.isFalse (Workbench.canUp app.Workbench || Workbench.canDown app.Workbench || Workbench.canIndent app.Workbench || Workbench.canOutdent app.Workbench) "nothing selected, nothing to do"
+            Expect.isFalse (Workbench.canUp app.Model || Workbench.canDown app.Model || Workbench.canIndent app.Model || Workbench.canOutdent app.Model) "nothing selected, nothing to do"
             app.Dispatch(Pick "p3")
-            Expect.isTrue (Workbench.canUp app.Workbench && Workbench.canDown app.Workbench && Workbench.canOutdent app.Workbench) "a company in the middle"
-            Expect.isFalse (Workbench.canIndent app.Workbench) "its neighbour above is a company, not a group"
+            Expect.isTrue (Workbench.canUp app.Model && Workbench.canDown app.Model && Workbench.canOutdent app.Model) "a company in the middle"
+            Expect.isFalse (Workbench.canIndent app.Model) "its neighbour above is a company, not a group"
             app.Dispatch(MoveUp)
             Expect.equal (entryNames app "g1") [ "Acme Ltd"; "Acme GmbH"; "Acme Inc" ] "up"
-            Expect.isFalse (Workbench.canUp app.Workbench) "at the top"
+            Expect.isFalse (Workbench.canUp app.Model) "at the top"
             app.Dispatch(MoveUp)
             Expect.equal (entryNames app "g1") [ "Acme Ltd"; "Acme GmbH"; "Acme Inc" ] "and no further"
             app.Dispatch(MoveDown)
@@ -805,34 +805,34 @@ let workbench =
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Acme Inc"; "Acme Ltd" ] "down, twice"
             app.Dispatch(Outdent)
             Expect.equal (entryNames app "") [ "Acme Holding"; "Archive"; "Acme Ltd" ] "out of the holding, to the top level, at its end"
-            Expect.isTrue (Workbench.canIndent app.Workbench) "the archive is above it now"
+            Expect.isTrue (Workbench.canIndent app.Model) "the archive is above it now"
             app.Dispatch(Indent)
             Expect.equal (entryNames app "g5") [ "Acme GmbH, closed year"; "Acme Ltd" ] "into the archive"
-            Expect.equal app.Workbench.Selected "p3" "still selected"
+            Expect.equal app.Model.Selected "p3" "still selected"
             Expect.equal (rowsOf app wide).Length 6 "and seen: the archive is open"
             Expect.equal (openBooks app) [ "p3" ] "its book was not touched"
             app.Dispatch(Pick "g5")
-            Expect.isTrue (Workbench.canUp app.Workbench) "a group moves too"
+            Expect.isTrue (Workbench.canUp app.Model) "a group moves too"
             app.Dispatch(Indent)
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Acme Inc"; "Archive" ] "the archive went into the holding"
         testCase "a key that is for the ledger reaches the book on show, and one in the explorer does not" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p3")
-            let before = app.Workbench.Books.Head.Ledger.Main.Selected
+            let before = app.Model.Books.Head.Ledger.Main.Selected
             app.Dispatch(WbKey("Down", true))
-            Expect.equal app.Workbench.Books.Head.Ledger.Main.Selected before "in the explorer: the table did not move"
+            Expect.equal app.Model.Books.Head.Ledger.Main.Selected before "in the explorer: the table did not move"
             app.Dispatch(WbKey("Down", false))
-            Expect.notEqual app.Workbench.Books.Head.Ledger.Main.Selected before "elsewhere: it moved"
+            Expect.notEqual app.Model.Books.Head.Ledger.Main.Selected before "elsewhere: it moved"
             // Shift is held in the window and the book that is keyed knows it
             app.Dispatch(Gui(UiMsg.Shift true))
             app.Dispatch(WbKey("Space", false))
-            Expect.isTrue app.Workbench.Shift "the workbench knows that Shift is held"
+            Expect.isTrue app.Model.Shift "the workbench knows that Shift is held"
         testCase "a click on a row of the tree opens its book, a click on a tool does its work, and a click on the mark of a group folds it" <| fun () ->
             let app = newApp ()
             click app wide "wb/tree/p3"
             Expect.equal (openBooks app) [ "p3" ] "the row"
             click app wide "wb/tools/rename"
-            Expect.isTrue app.Workbench.Renaming.IsSome "the tool"
+            Expect.isTrue app.Model.Renaming.IsSome "the tool"
             app.Dispatch(WbKey("Escape", true))
             click app wide "wb/tree/g1/toggle"
             Expect.equal (rowsOf app wide).Length 3 "the mark"
@@ -860,7 +860,7 @@ let workbench =
             Expect.isTrue (book |> Array.exists (fun s -> s.Role = Role.Grid)) "the ledger"
             Expect.isFalse (book |> Array.exists (fun s -> s.Role = Role.Tree)) "and no tree"
             Expect.isTrue (book |> Array.exists (fun s -> s.Name = "Back to the projects")) "the way back"
-            Expect.equal (app.Workbench.Books.Head.Ledger.Viewport) (Workbench.bookSize (Workbench.themeFor phone) phone) "held in the width of the window"
+            Expect.equal (app.Model.Books.Head.Ledger.Viewport) (Workbench.bookSize (Workbench.themeFor phone) phone) "held in the width of the window"
             app.Dispatch(Browse true)
             Expect.isTrue (nodesOf app phone |> Array.exists (fun s -> s.Role = Role.Tree)) "back at the tree"
             Expect.equal (openBooks app) [ "p3" ] "the book is still open"

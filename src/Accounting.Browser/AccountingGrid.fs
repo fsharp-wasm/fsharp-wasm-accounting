@@ -25,7 +25,7 @@ let Lines = 1000000
 type Page() =
     let text = CanvasTextEngine() :> ITextEngine
     let host = CanvasHost text
-    let app = App(text, Lines, Gfx.now)
+    let app = App.create text Lines Gfx.now
     let mutable seen = -1
 
     member _.App = app

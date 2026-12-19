@@ -485,40 +485,21 @@ module Workbench =
         let inExplorer = (match ui.State.Focus with Some f -> f.StartsWith "wb/" | None -> false)
         Ui.rootText ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Shell.view ui "shell" shell window page)
 
-/// What a host holds: the workbench, the state of the pointer and the focus, and the clock.  A message is handled at once, so that what a click does is on the screen in the next frame.
-type WorkbenchApp(text: ITextEngine, space: Workspace, clock: unit -> float) =
-    let mutable wb = Workbench.init space
-    /// what is under the pointer, pressed and focused: one state for the whole canvas
-    let mutable uiState = UiState.empty
-    let mutable version = 0
-    let mutable lastMs = 0.0
+    /// The workbench as a program for a host: the window's own messages are `Gui`, a window of another size is told to the workbench together with the size that a ledger gets in it.
+    let program (clock: unit -> float) : Program<Workbench, WbMsg> =
+        { Update = update clock
+          Lift = Gui
+          Unlift = (function Gui u -> Some u | _ -> None)
+          Focus = focusRequest
+          Theme = fun size _ -> themeFor size
+          Fit =
+            (fun size wb ->
+                let page = bookSize (themeFor size) size
+                if same size wb.Window && same page wb.BookSize then None else Some(Fit(size, page)))
+          View = fun ui size wb -> view ui wb size }
 
-    member _.Workbench = wb
-    member _.State = uiState
+    /// A host that runs the workbench over a workspace.  A message is handled at once, so that what a click does is on the screen in the next frame.
+    let start (text: ITextEngine) (space: Workspace) (clock: unit -> float) : Host<Workbench, WbMsg> = Host(text, program clock, init space, clock)
 
-    /// Counts the messages `update` has seen: a host that draws only what changed compares it between frames.
-    member _.Version = version
-
-    /// What the last message cost, in milliseconds (opening a book makes its ledger).
-    member _.LastUpdateMs = lastMs
-
-    member _.Dispatch(msg: WbMsg) =
-        match msg with
-        | Gui u -> uiState <- UiState.update uiState u
-        | _ -> ()
-        let t0 = clock ()
-        let before = wb
-        wb <- Workbench.update clock wb msg
-        lastMs <- clock () - t0
-        match Workbench.focusRequest before wb with
-        | Some id -> uiState <- UiState.update uiState (UiMsg.Focus id)
-        | None -> ()
-        version <- version + 1
-
-    /// The scene for a canvas of `size`.  A canvas of another size is told to the workbench first: the page of a ledger is held inside its place.
-    member this.Build(time: float32, size: Vec2) : Scene =
-        let theme = Workbench.themeFor size
-        let page = Workbench.bookSize theme size
-        if size.X <> wb.Window.X || size.Y <> wb.Window.Y || page.X <> wb.BookSize.X || page.Y <> wb.BookSize.Y then this.Dispatch(Fit(size, page))
-        let ui : Ui<WbMsg> = { Theme = theme; Text = text; State = uiState; Time = time; Lift = Gui; Send = this.Dispatch }
-        Workbench.view ui wb size
+/// What runs the workbench: see `Workbench.start`.
+type WorkbenchApp = Host<Workbench, WbMsg>
