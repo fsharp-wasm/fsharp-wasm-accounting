@@ -7,6 +7,7 @@ import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
 const { server, base } = await serve(fileURLToPath(new URL('../..', import.meta.url)));
 const { check, failures } = checker();
 const { browser, page, errors } = await launch();
+await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 const shot = process.env.GRID_SHOTS ?? '';
 
 try {
@@ -124,6 +125,26 @@ try {
   await page.keyboard.type('900');
   check('typing into a leaf cell starts writing it: three characters were typed', (await ex('planEditing')) && (await ex('planEditLength')) === 3, String(await ex('planEditLength')));
   if (shot) await page.screenshot({ path: `${shot}/grid-editing.png` });
+  // the line being written has a caret and a selection, as any text field has
+  const caret = async () => [await ex('planCaret'), await ex('planAnchor')];
+  check('the caret is at the end of what was typed, nothing is selected', JSON.stringify(await caret()) === '[3,3]', JSON.stringify(await caret()));
+  await press('ArrowLeft'); await press('ArrowLeft');
+  check('the arrows move the caret', JSON.stringify(await caret()) === '[1,1]', JSON.stringify(await caret()));
+  await page.keyboard.type('5');
+  check('a character goes in at the caret: four characters, the caret after the new one', (await ex('planEditLength')) === 4 && JSON.stringify(await caret()) === '[2,2]', `${await ex('planEditLength')} ${JSON.stringify(await caret())}`);
+  await press('Home');
+  await page.keyboard.down('Shift'); await press('End'); await page.keyboard.up('Shift');
+  check('Shift and End select to the end of the line', JSON.stringify(await caret()) === '[4,0]', JSON.stringify(await caret()));
+  await page.keyboard.press('Control+c'); await page.waitForTimeout(250);
+  check('Ctrl+C puts the selected text on the clipboard', (await page.evaluate(() => navigator.clipboard.readText())) === '9500', JSON.stringify(await page.evaluate(() => navigator.clipboard.readText())));
+  await page.keyboard.press('Control+x'); await page.waitForTimeout(250);
+  check('Ctrl+X takes it away: the line is empty', (await ex('planEditLength')) === 0 && JSON.stringify(await caret()) === '[0,0]', `${await ex('planEditLength')} ${JSON.stringify(await caret())}`);
+  await page.keyboard.press('Control+v'); await page.waitForTimeout(300);
+  check('Ctrl+V puts it back at the caret', (await ex('planEditLength')) === 4, String(await ex('planEditLength')));
+  await page.keyboard.press('Control+a'); await page.waitForTimeout(80);
+  check('Ctrl+A selects all of it', JSON.stringify(await caret()) === '[4,0]', JSON.stringify(await caret()));
+  await page.keyboard.type('900');
+  check('a character replaces the selection', (await ex('planEditLength')) === 3 && JSON.stringify(await caret()) === '[3,3]', `${await ex('planEditLength')} ${JSON.stringify(await caret())}`);
   await press('Enter');
   check('Enter keeps it: one cell of the plan, one step on the tape, the total of the budget moved', !(await ex('planEditing')) && (await ex('planCells')) === 1 && (await ex('planSteps')) === 1 && (await ex('budgetTotal')) !== ledgerBudget,
     `${await ex('planCells')} cells, ${await ex('planSteps')} steps, ${ledgerBudget} -> ${await ex('budgetTotal')}`);

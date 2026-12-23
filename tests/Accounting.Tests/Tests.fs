@@ -6,6 +6,7 @@ open FSharp.Wasm.Formula
 open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
 open FSharp.Gui
+open FSharp.Wasm.Edit
 open Wasmecto
 open Accounting
 
@@ -223,6 +224,44 @@ let plan =
             Expect.equal thrown.Editing None "Escape ends it"
             Expect.approxEqual (budget thrown 3 5) 12.0 1e-9 "and the cell is as it was"
             Expect.equal thrown.Steps 1 "a thrown away text is no step to undo"
+        testCase "a cell that is written has a caret and a selection: the arrows move it, Shift extends, a character goes in at it and replaces what is selected" <| fun () ->
+            let m0 = planModel () |> select 3 5
+            let typed = m0 |> send [ Key "1"; Key "2"; Key "3"; Key "4" ]
+            Expect.equal (typed.Editing |> Option.map (fun e -> e.Buf)) (Some (TextBuf.create "1234")) "typed: the caret is at the end"
+            let mid = typed |> send [ Key "Left"; Key "Left"; Key "9" ]
+            Expect.equal (mid.Editing |> Option.map (fun e -> e.Text, e.Buf.Caret)) (Some ("12934", 3)) "a character goes in at the caret"
+            let home = mid |> send [ Key "Home"; Key "Delete" ]
+            Expect.equal (home.Editing |> Option.map (fun e -> e.Text)) (Some "2934") "Home and Delete take the first character"
+            let selected = { home with Shift = true } |> send [ Key "Right"; Key "Right" ]
+            Expect.equal (selected.Editing |> Option.map (fun e -> TextBuf.selected e.Buf)) (Some "29") "Shift and the arrows select"
+            let replaced = { selected with Shift = false } |> send [ Key "7" ]
+            Expect.equal (replaced.Editing |> Option.map (fun e -> e.Text)) (Some "734") "a character replaces the selection"
+            Expect.equal (replaced.Editing |> Option.map (fun e -> e.Buf.Caret)) (Some 1) "and the caret is after it"
+            let word = replaced |> send [ Key "End"; Key "Ctrl+Backspace" ]
+            Expect.equal (word.Editing |> Option.map (fun e -> e.Text)) (Some "") "Ctrl+Backspace takes the word"
+            Expect.equal (budget (typed |> send [ Key "Escape" ]) 3 5) (budget m0 3 5) "and nothing is written until Enter"
+        testCase "a press in the text puts the caret there, a drag extends the selection; the platform's own text replaces it" <| fun () ->
+            let m = planModel () |> select 3 5 |> send [ BeginEdit(Some "=Actual*2") ]
+            let at2 = m |> send [ Caret(2, false) ]
+            Expect.equal (at2.Editing |> Option.map (fun e -> e.Buf.Caret, e.Buf.Anchor)) (Some (2, 2)) "a press"
+            let dragged = at2 |> send [ Caret(6, true) ]
+            Expect.equal (dragged.Editing |> Option.map (fun e -> TextBuf.selected e.Buf)) (Some "ctua") "a drag"
+            Expect.equal ((m |> send [ EditText "5" ]).Editing |> Option.map (fun e -> e.Text)) (Some "5") "the platform's text"
+        testCase "the clipboard: a copy is the selection, a cut takes it away, a paste goes in at the caret, and into a selected cell it is a step of the plan" <| fun () ->
+            let m0 = planModel () |> select 3 5
+            Expect.isSome (Model.clipboardText m0) "a cell that is selected copies what it holds"
+            let editing = m0 |> send [ BeginEdit(Some "=Actual*2"); Caret(0, false) ]
+            Expect.equal (Model.clipboardText editing) None "nothing is selected in the line: nothing to copy"
+            let sel = { editing with Shift = true } |> send [ Key "Right"; Key "Right"; Key "Right"; Key "Right"; Key "Right"; Key "Right" ]
+            Expect.equal (Model.clipboardText sel) (Some "=Actua") "the selection"
+            let cut = { sel with Shift = false } |> send [ Key "Ctrl+X" ]
+            Expect.equal (cut.Editing |> Option.map (fun e -> e.Text)) (Some "l*2") "a cut takes it away"
+            let pasted = cut |> send [ Pasted "Budget" ]
+            Expect.equal (pasted.Editing |> Option.map (fun e -> e.Text)) (Some "Budgetl*2") "a paste goes in at the caret"
+            let kept = m0 |> send [ Pasted " 750 " ]
+            Expect.approxEqual (budget kept 3 5) 750.0 1e-9 "into a selected cell that is not being written it is kept, trimmed"
+            Expect.equal kept.Steps 1 "as one step on the tape"
+            Expect.approxEqual (budget (kept |> send [ Undo ]) 3 5) (budget m0 3 5) 1e-9 "which undo takes back"
         testCase "F2 opens a cell with what is in it: the ledger's budget as a number, or the text that was written" <| fun () ->
             let m0 = planModel () |> select 2 4
             let e0 = (m0 |> send [ Key "F2" ]).Editing.Value
@@ -696,14 +735,34 @@ let workbench =
             app.Dispatch(Pick "p4")
             app.Build(0.0f, narrower) |> ignore
             Expect.equal (app.Model.Books |> List.map (fun b -> b.Ledger.Viewport) |> List.distinct).Length 1 "a book that is opened later has the size of the others"
+        testCase "rename: the caret moves and the selection extends as in any line of text; a paste goes in at the caret; a press in the field puts the caret there" <| fun () ->
+            let app = newApp ()
+            app.Dispatch(Pick "p3")
+            app.Dispatch(WbKey("F2", true))
+            app.Dispatch(WbKey("End", true))
+            Expect.equal (app.Model.Renaming |> Option.map (fun r -> r.Buf.Caret, r.Selected)) (Some (8, false)) "End leaves the selection and goes to the end"
+            app.Dispatch(WbKey("Left", true))
+            app.Dispatch(WbKey("Left", true))
+            app.Dispatch(WbKey("Left", true))
+            typeIn app "x"
+            Expect.equal (app.Model.Renaming |> Option.map (fun r -> r.Text)) (Some "Acme xLtd") "a character goes in at the caret"
+            app.Dispatch(WbKey("Ctrl+Backspace", true))
+            Expect.equal (app.Model.Renaming |> Option.map (fun r -> r.Text)) (Some "Acme Ltd") "Ctrl+Backspace takes the word before the caret, the x"
+            app.Dispatch(WbPaste "Co. ")
+            Expect.equal (app.Model.Renaming |> Option.map (fun r -> r.Text)) (Some "Acme Co. Ltd") "a paste goes in at the caret"
+            app.Dispatch(NameCaret(0, false))
+            app.Dispatch(NameCaret(4, true))
+            Expect.equal (Workbench.clipboardText app.Model) (Some "Acme") "a drag selects, a copy gives it"
+            app.Dispatch(WbKey("Escape", true))
+            Expect.equal app.Model.Renaming None "Escape leaves the name as it was"
         testCase "rename: F2 in the explorer, type, Enter; the tab follows; a neighbour's name is made unique; Escape leaves the name" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p3")
             app.Dispatch(WbKey("F2", true))
-            Expect.equal app.Model.Renaming (Some { Target = "p3"; Text = "Acme Ltd"; Selected = true }) "the name is in the field, all of it selected"
+            Expect.equal app.Model.Renaming (Some { Target = "p3"; Buf = TextBuf.selectedAll "Acme Ltd" }) "the name is in the field, all of it selected"
             Expect.equal app.State.Focus (Some "wb/name") "and the field has the focus"
             typeIn app "Acme Limited"
-            Expect.equal app.Model.Renaming (Some { Target = "p3"; Text = "Acme Limited"; Selected = false }) "the first character replaced the name, the others follow it"
+            Expect.equal app.Model.Renaming (Some { Target = "p3"; Buf = TextBuf.create "Acme Limited" }) "the first character replaced the name, the others follow it"
             app.Dispatch(WbKey("Backspace", true))
             typeIn app "d"
             app.Dispatch(WbKey("Enter", true))
@@ -751,7 +810,7 @@ let workbench =
             app.Dispatch(Pick "p3")
             app.Dispatch(AddProject)
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Acme Ltd"; "Acme Inc"; "New project" ] "beside the project, at the end of its group"
-            Expect.equal app.Model.Renaming (Some { Target = "p7"; Text = "New project"; Selected = true }) "its name is asked for: the first character typed replaces the one it has"
+            Expect.equal app.Model.Renaming (Some { Target = "p7"; Buf = TextBuf.selectedAll "New project" }) "its name is asked for: the first character typed replaces the one it has"
             Expect.equal (openBooks app) [ "p3"; "p7" ] "its book is open"
             Expect.equal app.Model.Active "p7" "and on show"
             app.Dispatch(AddGroup)

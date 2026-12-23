@@ -7,6 +7,7 @@ open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
 open FSharp.Graphics.SceneDsl
 open FSharp.Gui
+open FSharp.Wasm.Edit
 
 module View =
 
@@ -33,6 +34,8 @@ module View =
         // a line that was corrected says what the ledger had
         let lineText (line: int) : string =
             Value.numberText m.Facts.Values.[0].[line] + (if Planning.isCorrected m.G line then "   (corrected; the ledger said " + Format.amount m.G.Original.[line] + ")" else "")
+        // the line of text that is being written, when one is: the bar and the cell show the same one
+        let buf = (match m.Editing, m.Correcting with Some e, _ -> Some e.Buf | None, Some c -> Some c.Buf | None, None -> None)
         let kind, name, text, editing =
             match m.Editing, m.Correcting with
             | Some e, _ -> "Plan cell ", Model.Plan.cellName m e.Account e.Period, e.Text, true
@@ -53,15 +56,30 @@ module View =
         let body =
             if name = "" then shift 12.0f ty (Text(hint, Ui.textStyle ui th.FontSize th.TextMuted))
             else
-                let shown = if editing then text + "▏" else (if text = "" then "the ledger's budget" else text)
+                let shown = if text = "" then "the ledger's budget" else text
+                let value =
+                    match buf with
+                    | Some b ->
+                        // the text, with a caret that moves and a selection, in a field of its own inside the bar
+                        shift (nameW + 8.0f) 3.0f
+                            (TextField.viewEditing ui "formula-edit" (kind + name) (fun t -> ui.Send(EditText t)) (fun i extend -> ui.Send(Caret(i, extend)))
+                                { Value = b.Text; Placeholder = ""; Width = w - nameW - 16.0f; Height = h - 6.0f; Caret = b.Caret; Anchor = b.Anchor; Active = true })
+                    | None ->
+                        shift (nameW + 14.0f) ty (Clip(Rect.create 0.0f 0.0f (w - nameW - 28.0f) (th.FontSize * 1.4f), Text(shown, Ui.textStyle ui th.FontSize (if text <> "" then th.Text else th.TextMuted))))
                 Group [ shift 12.0f ty (Text(name, Ui.textStyle ui th.FontSize th.TextMuted))
                         rectangle { bounds (nameW + 4.0f) 6.0f 1.0f (h - 12.0f); fill th.Border }
-                        shift (nameW + 14.0f) ty (Clip(Rect.create 0.0f 0.0f (w - nameW - 28.0f) (th.FontSize * 1.4f), Text(shown, Ui.textStyle ui th.FontSize (if editing || text <> "" then th.Text else th.TextMuted)))) ]
+                        value ]
         let edge = if editing then th.Focus else th.Control
         shift x y
             (Semantic(Semantics.create "formula-bar" Role.StaticText (kind + name + ": " + text),
                       Group [ rectangle { bounds 0.0f 0.0f w h; radius th.Radius; fill th.Background; stroke edge (if editing then 2.0f else 1.0f) }
                               Clip(Rect.create 0.0f 0.0f w h, body) ]))
+
+    /// The cell that is being written, drawn over its cell in the table: the text, a caret and a selection, at the size of the cell.  It is the same line as in the bar above.
+    let private cellEditor (ui: Ui<Msg>) (m: Model) (buf: TextBuf option) (name: string) : (float32 -> float32 -> Scene) option =
+        buf |> Option.map (fun b w h ->
+            TextField.viewEditing ui "cell-edit" name (fun t -> ui.Send(EditText t)) (fun i extend -> ui.Send(Caret(i, extend)))
+                { Value = b.Text; Placeholder = ""; Width = w; Height = h; Caret = b.Caret; Anchor = b.Anchor; Active = true })
 
     /// The table that is on show, in the tab that is chosen.
     let private table (ui: Ui<Msg>) (m: Model) : Scene =
@@ -78,7 +96,7 @@ module View =
         match m.Details |> List.tryFind (fun d -> d.Id = m.Tab) with
         | Some d ->
             Tabs.panel "tabs" d.Title
-                (Grid.view ui "grid" ("Journal lines: " + d.Title)
+                (Grid.viewEdited ui "grid" ("Journal lines: " + d.Title) None ignore (cellEditor ui m (m.Correcting |> Option.map (fun c -> c.Buf)) "Ledger line")
                     { Frame = Model.detailFrame m d; State = d.Grid; Corner = "Date"
                       Row = Model.Table.detailRow m d; Col = Model.Table.detailCol; Cell = Model.Table.detailCell m d
                       OnState = fun s -> ui.Send(GridState(d.Id, s))
@@ -86,7 +104,7 @@ module View =
         | None ->
             let p = Pivots.all.[m.Pivot]
             Tabs.panel "tabs" "Pivot"
-                (Grid.view ui "grid" ("Ledger, " + p.Title + ", " + Model.measureName m.Measure)
+                (Grid.viewEdited ui "grid" ("Ledger, " + p.Title + ", " + Model.measureName m.Measure) None ignore (cellEditor ui m (m.Editing |> Option.map (fun e -> e.Buf)) "Plan cell")
                     { Frame = Model.mainFrame m; State = m.Main; Corner = p.Title
                       Row = Model.Table.rowLine m; Col = Model.Table.colLine m; Cell = Model.Table.cell m
                       OnState = fun s -> ui.Send(GridState("pivot", s))

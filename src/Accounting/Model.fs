@@ -4,6 +4,7 @@ open FSharp.Math
 open FSharp.Wasm.Frame
 open FSharp.Wasm.Formula
 open FSharp.Wasm.Data
+open FSharp.Wasm.Edit
 open FSharp.Graphics.Tea
 open FSharp.Gui
 
@@ -25,11 +26,47 @@ type Detail =
       Entries: int[]
       Grid: Grid.State }
 
-/// A cell of the plan being written: the budget of an account in a month (their leaves), and the text typed so far.
-type Edit = { Account: int; Period: int; Text: string }
+/// A cell of the plan being written: the budget of an account in a month (their leaves), and the text typed so far, with its caret and its selection.
+type Edit =
+    { Account: int; Period: int; Buf: TextBuf }
+    member e.Text = e.Buf.Text
 
-/// A booked amount being corrected: the journal line (its position in the ledger), and the text typed so far.
-type LineEdit = { Line: int; Text: string }
+/// A booked amount being corrected: the journal line (its position in the ledger), and the text typed so far, with its caret and its selection.
+type LineEdit =
+    { Line: int; Buf: TextBuf }
+    member e.Text = e.Buf.Text
+
+/// What a key does to a line of text, the same for a cell of the plan, a corrected amount and the name of an entry: the keys of `TextBuf` (the caret and the selection, by character, word
+/// and line), a character typed, Ctrl+X (the host has put the selection on the clipboard before it asks).  `None` is a key that is not the line's: Enter, Escape, Tab.
+module Typing =
+    /// A character that was typed goes in at the caret; a control character is not text (what is pasted is another matter: `TextBuf.insert` makes its line breaks spaces).
+    let typed (t: string) (b: TextBuf) : TextBuf =
+        let clean = System.String(t.ToCharArray() |> Array.filter (fun c -> c >= ' ' && c <> '\u007F'))
+        if clean = "" then b else TextBuf.insert clean b
+
+    /// What a chord of the host is: a copy and a cut put text on the clipboard (the host does it: it has the clipboard) and a paste asks for it, the others are keys of the toolkit (Shift is
+    /// told apart by the host's own state of the modifiers, so `Ctrl+Shift+Left` is `Ctrl+Left` here).
+    type Chord =
+        | Copy
+        | Cut
+        | Paste
+        | Press of string
+
+    let chord (name: string) : Chord =
+        match name.Replace("Ctrl+Shift+", "Ctrl+") with
+        | "Ctrl+C" -> Copy
+        | "Ctrl+X" -> Cut
+        | "Ctrl+V" -> Paste
+        | other -> Press other
+
+    let key (shift: bool) (k: string) (b: TextBuf) : TextBuf option =
+        match TextBuf.key shift k b with
+        | Some r -> Some r
+        | None ->
+            if k = "Ctrl+X" then Some (snd (TextBuf.cut b))
+            elif k = "Space" then Some (typed " " b)
+            elif k.Length = 1 then Some (typed k b)
+            else None
 
 /// What a step of the plan did, for the status line: the cell, how many cells came out with another value (the cell itself, and what reads it), and what the engine did for it: how many
 /// calcs the step reached and how many of those it ran (the rest came out the same and were left alone).
@@ -88,6 +125,10 @@ type Msg =
     /// start writing the plan cell that is selected (with its text, or with this text instead)
     | BeginEdit of string option
     | EditText of string
+    /// a text from the clipboard: into the line that is being written, or, in a cell of the plan, written as it is
+    | Pasted of string
+    /// the caret goes to this place of the line that is being written (a press in it), and with `true` the selection is extended to it (a drag)
+    | Caret of int * bool
     | CommitEdit
     | CancelEdit
     | Undo
@@ -334,7 +375,7 @@ module Model =
     let private beginEdit (m: Model) (initial: string option) : Model =
         match Plan.selected m with
         | Some (account, period) ->
-            { m with Editing = Some { Account = account; Period = period; Text = (match initial with Some t -> t | None -> startText m account period) } }
+            { m with Editing = Some { Account = account; Period = period; Buf = (match initial with Some t -> TextBuf.insert t TextBuf.empty | None -> TextBuf.create (startText m account period)) } }
         | None -> m
 
     /// The model after a step of the graph: the cube it made, the step on the tape, and what the engine did for it (the status line says it).
@@ -385,7 +426,7 @@ module Model =
 
     let private beginCorrection (m: Model) (initial: string option) : Model =
         match Lines.selected m with
-        | Some line -> { m with Correcting = Some { Line = line; Text = (match initial with Some t -> t | None -> amountText m line) } }
+        | Some line -> { m with Correcting = Some { Line = line; Buf = (match initial with Some t -> TextBuf.insert t TextBuf.empty | None -> TextBuf.create (amountText m line)) } }
         | None -> m
 
     /// Keep what was typed: one step on the tape, nothing when it is the amount that the line has.  Text that is not a number stays open, to be written again.  An amount is in whole cents.
@@ -410,15 +451,14 @@ module Model =
             stepped m label (Some (Planning.uncorrect m.G label line))
         | _ -> m
 
-    /// What a key does while a booked amount is being corrected: the characters go into the text, Enter keeps it, Escape throws it away.
+    /// What a key does while a booked amount is being corrected: the keys of the line of text, Enter keeps it, Escape throws it away.
     let private correctKey (m: Model) (e: LineEdit) (k: string) : Model =
         match k with
         | "Enter" -> commitCorrection m
         | "Escape" -> { m with Correcting = None }
-        | "Backspace" -> { m with Correcting = Some { e with Text = (if e.Text.Length > 0 then e.Text.Substring(0, e.Text.Length - 1) else "") } }
-        | _ -> if k.Length = 1 then { m with Correcting = Some { e with Text = e.Text + k } } else m
+        | _ -> (match Typing.key m.Shift k e.Buf with Some b -> { m with Correcting = Some { e with Buf = b } } | None -> m)
 
-    /// What a key does while a cell is being written: the characters go into the text, Enter and Tab keep it, Escape throws it away.
+    /// What a key does while a cell is being written: the keys of the line of text, Enter and Tab keep it, Escape throws it away.
     let private editKey (m: Model) (e: Edit) (k: string) : Model =
         match k with
         | "Enter" -> commitEdit m
@@ -428,8 +468,32 @@ module Model =
             (match Grid.key (mainFrame m1) false "Right" m1.Main with
              | Grid.Moved s -> { m1 with Main = s }
              | _ -> m1)
-        | "Backspace" -> { m with Editing = Some { e with Text = (if e.Text.Length > 0 then e.Text.Substring(0, e.Text.Length - 1) else "") } }
-        | _ -> if k.Length = 1 then { m with Editing = Some { e with Text = e.Text + k } } else m
+        | _ -> (match Typing.key m.Shift k e.Buf with Some b -> { m with Editing = Some { e with Buf = b } } | None -> m)
+
+    /// What goes on the clipboard for a copy: the selected text of the line that is being written; with none being written, the text of the selected cell (what it was written as, or the
+    /// budget of the ledger) or the amount of the selected line.  `None` when there is nothing to copy.
+    let clipboardText (m: Model) : string option =
+        let nonEmpty (t: string) = if t = "" then None else Some t
+        match m.Editing, m.Correcting with
+        | Some e, _ -> nonEmpty (TextBuf.selected e.Buf)
+        | None, Some c -> nonEmpty (TextBuf.selected c.Buf)
+        | None, None ->
+            match Plan.selected m with
+            | Some (account, period) -> nonEmpty (startText m account period)
+            | None -> (match Lines.selected m with Some line -> nonEmpty (amountText m line) | None -> None)
+
+    /// A text from the clipboard.  Into the line that is being written it goes at the caret (as one line); a cell of the plan that is selected and not being written takes it as it is, as one
+    /// step on the tape: the cell holds what was pasted, as if it had been typed and kept.
+    let private paste (m: Model) (text: string) : Model =
+        match m.Editing, m.Correcting with
+        | Some e, _ -> { m with Editing = Some { e with Buf = TextBuf.insert text e.Buf } }
+        | None, Some c -> { m with Correcting = Some { c with Buf = TextBuf.insert text c.Buf } }
+        | None, None ->
+            let t = (TextBuf.line text).Trim()
+            if t = "" then m
+            elif (Plan.selected m).IsSome then commitEdit (beginEdit m (Some t))
+            elif (Lines.selected m).IsSome then commitCorrection (beginCorrection m (Some t))
+            else m
 
     /// What a key does to the table that is on show.
     let private gridKey (m: Model) (k: string) : Model =
@@ -504,7 +568,13 @@ module Model =
             | Close id -> closeTab m id
             | Key k -> key m k
             | BeginEdit initial -> beginEdit m initial
-            | EditText t -> (match m.Editing with Some e -> { m with Editing = Some { e with Text = t } } | None -> m)
+            | EditText t -> (match m.Editing with Some e -> { m with Editing = Some { e with Buf = TextBuf.create t } } | None -> m)
+            | Pasted t -> paste m t
+            | Caret(i, extend) ->
+                (match m.Editing, m.Correcting with
+                 | Some e, _ -> { m with Editing = Some { e with Buf = TextBuf.moveTo i extend e.Buf } }
+                 | None, Some c -> { m with Correcting = Some { c with Buf = TextBuf.moveTo i extend c.Buf } }
+                 | None, None -> m)
             | CommitEdit -> commitEdit m
             | CancelEdit -> { m with Editing = None }
             | Undo -> undoEdit m
