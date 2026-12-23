@@ -16,6 +16,7 @@ open FSharp.Math
 open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
 open FSharp.Graphics.Canvas
+open FSharp.Wasm.Edit
 open Accounting
 
 /// A million journal lines: the size at which a pivot table is worth having an engine for.
@@ -36,11 +37,11 @@ type Page() =
     /// A chord of the host: a copy and a cut put what is selected on the clipboard, a paste takes the clipboard's text, the others are keys (Ctrl+Left, Ctrl+Backspace, Ctrl+A).
     member this.Chord(name: string) =
         let copy () = Model.clipboardText app.Model |> Option.iter (fun t -> Browser.Clipboard.writeText t ignore ignore)
-        match Typing.chord name with
-        | Typing.Copy -> copy ()
-        | Typing.Cut -> copy (); host.Input(KeyDown "Ctrl+X") |> ignore
-        | Typing.Paste -> Browser.Clipboard.readText (fun t -> app.Dispatch(Pasted t)) ignore
-        | Typing.Press k -> host.Input(KeyDown k) |> ignore
+        match TextBuf.chord name with
+        | Chord.Copy -> copy ()
+        | Chord.Cut -> copy (); host.Input(KeyDown "Ctrl+X") |> ignore
+        | Chord.Paste -> Browser.Clipboard.readText (fun t -> app.Dispatch(Pasted t)) ignore
+        | Chord.Press k -> host.Input(KeyDown k) |> ignore
     member _.Frame(nowMs: float) =
         // the model changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
         if app.Version <> seen then

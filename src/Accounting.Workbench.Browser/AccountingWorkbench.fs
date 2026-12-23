@@ -14,6 +14,7 @@ open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
 open FSharp.Graphics.Canvas
 open FSharp.Gui
+open FSharp.Wasm.Edit
 open Accounting
 
 /// All mutable state of the page, in one object (a module-level `let mutable` is a wasm global; this keeps it together).
@@ -31,11 +32,11 @@ type Page() =
     /// A chord of the host: a copy and a cut put what is selected on the clipboard, a paste takes the clipboard's text, the others are keys (Ctrl+Left, Ctrl+Backspace, Ctrl+A).
     member this.Chord(name: string) =
         let copy () = Workbench.clipboardText app.Model |> Option.iter (fun t -> Browser.Clipboard.writeText t ignore ignore)
-        match Typing.chord name with
-        | Typing.Copy -> copy ()
-        | Typing.Cut -> copy (); this.Input(KeyDown "Ctrl+X") |> ignore
-        | Typing.Paste -> Browser.Clipboard.readText (fun t -> app.Dispatch(WbPaste t)) ignore
-        | Typing.Press k -> this.Input(KeyDown k) |> ignore
+        match TextBuf.chord name with
+        | Chord.Copy -> copy ()
+        | Chord.Cut -> copy (); this.Input(KeyDown "Ctrl+X") |> ignore
+        | Chord.Paste -> Browser.Clipboard.readText (fun t -> app.Dispatch(WbPaste t)) ignore
+        | Chord.Press k -> this.Input(KeyDown k) |> ignore
     member _.Frame(nowMs: float) =
         // the workbench changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
         if app.Version <> seen then

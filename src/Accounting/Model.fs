@@ -36,25 +36,6 @@ type LineEdit =
     { Line: int; Buf: TextBuf }
     member e.Text = e.Buf.Text
 
-/// What the host's chords are: a copy and a cut put text on the clipboard (the host does it: it has the clipboard), a paste asks for it, the others are keys of the toolkit.  What a key does
-/// to a line of text, the same for a cell of the plan, a corrected amount and the name of an entry, is `TextBuf.key` of the core.
-module Typing =
-    /// What a chord of the host is: a copy and a cut put text on the clipboard (the host does it: it has the clipboard) and a paste asks for it, the others are keys of the toolkit (Shift is
-    /// told apart by the host's own state of the modifiers, so `Ctrl+Shift+Left` is `Ctrl+Left` here).
-    type Chord =
-        | Copy
-        | Cut
-        | Paste
-        | Press of string
-
-    let chord (name: string) : Chord =
-        match name.Replace("Ctrl+Shift+", "Ctrl+") with
-        | "Ctrl+C" -> Copy
-        | "Ctrl+X" -> Cut
-        | "Ctrl+V" -> Paste
-        | other -> Press other
-
-
 /// What a step of the plan did, for the status line: the cell, how many cells came out with another value (the cell itself, and what reads it), and what the engine did for it: how many
 /// calcs the step reached and how many of those it ran (the rest came out the same and were left alone).
 type Recalc = { Cell: string; Changed: int; Reached: int; Ran: int }
