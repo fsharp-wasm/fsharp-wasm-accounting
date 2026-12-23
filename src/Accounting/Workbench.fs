@@ -31,6 +31,9 @@ type Workbench =
       /// the project whose book is on show, "" for none
       Active: string
       Renaming: Renaming option
+      /// the command palette (Ctrl+K), when it is open, and where the focus returns when it closes (the tree row it was opened from; none: the ledger's keys)
+      Palette: PaletteState option
+      PaletteFrom: string option
       /// the entry that waits for a second word before it is deleted, "" for none
       Deleting: string
       /// how far the tree is scrolled, in pixels
@@ -56,6 +59,10 @@ type WbMsg =
     | AddGroup
     | BeginRename
     | NameText of string
+    | OpenPalette
+    /// from the explorer: the focus returns to its tree row
+    | OpenPaletteFrom of string option
+    | ClosePalette
     /// the caret goes to this place of the name (a press in it), and with `true` the selection is extended to it (a drag)
     | NameCaret of int * bool
     /// a text from the clipboard: into the name that is typed, or into the ledger on show
@@ -119,6 +126,8 @@ module Workbench =
           Books = []
           Active = ""
           Renaming = None
+          Palette = None
+          PaletteFrom = None
           Deleting = ""
           Scrolled = 0.0f
           Drawer = false
@@ -242,9 +251,52 @@ module Workbench =
         match k with
         | "Enter" -> commitRename wb
         | "Escape" -> { wb with Renaming = None }
-        | _ -> (match Typing.key wb.Shift k r.Buf with Some b -> { wb with Renaming = Some { r with Buf = b } } | None -> wb)      // a longer name is a key of the keyboard (Down, Tab), not text
+        | _ -> (match TextBuf.key wb.Shift k r.Buf with Some b -> { wb with Renaming = Some { r with Buf = b } } | None -> wb)      // a longer name is a key of the keyboard (Down, Tab), not text
 
     let private same (a: Vec2) (b: Vec2) : bool = a.X = b.X && a.Y = b.Y
+
+    let private bookOn (wb: Workbench) : bool = wb.Active <> "" && (book wb wb.Active).IsSome
+
+    /// A ledger is being written into (a cell of the plan, a corrected amount): its keys are the text's, not the commands'.
+    let private writing (wb: Workbench) : bool =
+        match book wb wb.Active with
+        | Some b -> b.Ledger.Editing.IsSome || b.Ledger.Correcting.IsSome
+        | None -> false
+
+    /// What the workbench can do, once: the explorer, the ledger on show, the window.  The palette (Ctrl+K), the keys and the help read this list; a new command is one entry.  Plain letters are
+    /// not keys of a command here: they start a cell of the plan.
+    let commands : Command<Workbench, WbMsg> list =
+        let icon (g: Icon) : float32 -> Color -> Scene = fun size c -> IconScene.view size c g
+        let inBook (m: Msg) : Workbench -> WbMsg = fun wb -> InBook(wb.Active, m)
+        let projects (wb: Workbench) = idle wb
+        let selectedProject (wb: Workbench) = idle wb && (selected wb).IsSome
+        [ yield Commands.make "project" "Projects" "New project" [] (fun _ -> AddProject) |> Commands.withIcon (icon Lucide.filePlus) |> Commands.whenEnabled projects
+          yield Commands.make "group" "Projects" "New group" [] (fun _ -> AddGroup) |> Commands.withIcon (icon Lucide.folderPlus) |> Commands.whenEnabled projects
+          yield Commands.make "rename" "Projects" "Rename the selected entry" [] (fun _ -> BeginRename) |> Commands.withIcon (icon Lucide.pencil) |> Commands.whenEnabled selectedProject
+          yield Commands.make "delete" "Projects" "Delete the selected entry" [] (fun _ -> AskDelete) |> Commands.withIcon (icon Lucide.trash2) |> Commands.whenEnabled selectedProject
+          yield Commands.make "up" "Projects" "Move the entry up" [] (fun _ -> MoveUp) |> Commands.withIcon (icon Lucide.arrowUp) |> Commands.whenEnabled (fun wb -> selectedProject wb && canUp wb)
+          yield Commands.make "down" "Projects" "Move the entry down" [] (fun _ -> MoveDown) |> Commands.withIcon (icon Lucide.arrowDown) |> Commands.whenEnabled (fun wb -> selectedProject wb && canDown wb)
+          yield Commands.make "indent" "Projects" "Move the entry into the group above" [] (fun _ -> Indent) |> Commands.withIcon (icon Lucide.indentIncrease) |> Commands.whenEnabled (fun wb -> selectedProject wb && canIndent wb)
+          yield Commands.make "outdent" "Projects" "Move the entry out of its group" [] (fun _ -> Outdent) |> Commands.withIcon (icon Lucide.indentDecrease) |> Commands.whenEnabled (fun wb -> selectedProject wb && canOutdent wb)
+          yield Commands.make "undo" "Edit" "Undo the last step of the plan" [ "Ctrl+Z" ] (inBook Undo) |> Commands.withIcon (icon Lucide.undo2) |> Commands.whenEnabled bookOn
+          yield Commands.make "redo" "Edit" "Redo" [ "Ctrl+Y" ] (inBook Redo) |> Commands.withIcon (icon Lucide.redo2) |> Commands.whenEnabled bookOn
+          for i in 0 .. Pivots.all.Length - 1 do
+              yield Commands.make ("pivot-" + string i) "View" ("Table: " + Pivots.all.[i].Title) [] (inBook (SetPivot i)) |> Commands.whenEnabled bookOn
+                    |> Commands.whenActive (fun wb -> (match book wb wb.Active with Some b -> b.Ledger.Pivot = i | None -> false))
+          for i in 0 .. Model.measureCount - 1 do
+              yield Commands.make ("measure-" + string i) "View" ("Measure: " + Model.measureName i) [] (inBook (SetMeasure i)) |> Commands.whenEnabled bookOn
+                    |> Commands.whenActive (fun wb -> (match book wb wb.Active with Some b -> b.Ledger.Measure = i | None -> false))
+          yield Commands.make "open-all" "View" "Open every row and column" [] (inBook (Fold true)) |> Commands.whenEnabled bookOn
+          yield Commands.make "fold-all" "View" "Fold every row and column" [] (inBook (Fold false)) |> Commands.whenEnabled bookOn
+          yield Commands.make "close-book" "View" "Close the book on show" [] (fun wb -> CloseBook wb.Active) |> Commands.whenEnabled bookOn
+          yield Commands.make "palette" "Help" "Command palette" [ "Ctrl+K" ] (fun _ -> OpenPalette) |> Commands.withIcon (icon Lucide.command) ]
+
+    /// The name the host gives a chord that a command is shown under: Ctrl+Z reaches the module as `Undo`, Ctrl+Y as `Redo`.
+    let private chordName (k: string) : string =
+        match k with
+        | "Undo" -> "Ctrl+Z"
+        | "Redo" -> "Ctrl+Y"
+        | other -> other
 
     let rec update (clock: unit -> float) (wb: Workbench) (msg: WbMsg) : Workbench =
         match msg with
@@ -262,6 +314,9 @@ module Workbench =
         | AddProject -> add clock wb Kind.Project
         | AddGroup -> add clock wb Kind.Group
         | BeginRename -> beginRename wb
+        | OpenPalette -> if wb.Renaming.IsNone then { wb with Palette = Some Palette.start } else wb
+        | ClosePalette -> { wb with Palette = None }
+        | OpenPaletteFrom back -> update clock { wb with PaletteFrom = back } OpenPalette
         | NameText t -> (match wb.Renaming with Some r -> { wb with Renaming = Some { r with Buf = TextBuf.create t } } | None -> wb)
         | NameCaret(i, extend) -> (match wb.Renaming with Some r -> { wb with Renaming = Some { r with Buf = TextBuf.moveTo i extend r.Buf } } | None -> wb)
         | WbPaste t ->
@@ -284,12 +339,26 @@ module Workbench =
         | Drawer o -> { wb with Drawer = o }
         | Browse b -> { wb with Browsing = b }
         | InBook(id, m) -> mapBook wb id (fun l -> update1 clock { l with Shift = wb.Shift } m)
+        | WbText(t, _) when wb.Palette.IsSome -> { wb with Palette = Some(Palette.text t wb.Palette.Value) }
         | WbText(t, inExplorer) ->
             // what a person typed, as the platform made it (an umlaut, an AltGr character): into the name, or as the character that it is into the ledger on show
             (match wb.Renaming with
-             | Some r -> { wb with Renaming = Some { r with Buf = Typing.typed t r.Buf } }
+             | Some r -> { wb with Renaming = Some { r with Buf = TextBuf.typed t r.Buf } }
              | None -> if wb.Deleting = "" && not inExplorer && wb.Active <> "" then update clock wb (InBook(wb.Active, Key t)) else wb)
         | WbKey(k, inExplorer) ->
+            match wb.Palette with
+            | Some p ->
+                (match Palette.key wb.Shift commands wb k p with
+                 | PaletteOutcome.Stay p2 -> { wb with Palette = Some p2 }
+                 | PaletteOutcome.Close -> { wb with Palette = None }
+                 | PaletteOutcome.Do m -> update clock { wb with Palette = None } m)
+            | None ->
+            // a command of the list that has this key, when no text is being written (the palette itself is always at hand)
+            let command = if (wb.Renaming.IsNone && wb.Deleting = "" && not (writing wb)) || k = "Ctrl+K" then Commands.resolve commands wb (chordName k) else None
+            match command with
+            | Some OpenPalette -> update clock wb (OpenPaletteFrom(if inExplorer then Some("wb/tree/" + wb.Selected) else None))
+            | Some m -> update clock wb m
+            | None ->
             match wb.Renaming with
             | Some r -> renameKey wb r k
             | None ->
@@ -314,6 +383,8 @@ module Workbench =
         | _ ->
             if before.Deleting = "" && after.Deleting <> "" then Some "wb/confirm/cancel"
             elif before.Deleting <> "" && after.Deleting = "" then Some("wb/tree/" + after.Selected)
+            elif before.Palette.IsNone && after.Palette.IsSome then Some Palette.id
+            elif before.Palette.IsSome && after.Palette.IsNone then after.PaletteFrom
             else None
 
     // ── view ───────────────────────────────────────────────────────────────
@@ -491,7 +562,11 @@ module Workbench =
                 let ew = explorerWidth window
                 Group [ explorer ui wb ew a.H; shift ew 0.0f (books ui wb (a.W - ew) a.H 0.0f) ]
         let inExplorer = (match ui.State.Focus with Some f -> f.StartsWith "wb/" | None -> false)
-        Ui.rootText ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Shell.view ui "shell" shell window page)
+        let palette =
+            match wb.Palette with
+            | Some p -> Palette.view ui commands wb p window "Type a command: table, measure, new project, undo …" (fun () -> ui.Send ClosePalette) (fun m -> ui.Send m)
+            | None -> Empty
+        Ui.rootText ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Group [ Shell.view ui "shell" shell window page; palette ])
 
     /// The workbench as a program for a host: the window's own messages are `Gui`, a window of another size is told to the workbench together with the size that a ledger gets in it.
     let program (clock: unit -> float) : Program<Workbench, WbMsg> =

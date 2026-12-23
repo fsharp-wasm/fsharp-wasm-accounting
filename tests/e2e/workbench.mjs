@@ -69,6 +69,19 @@ try {
   check('a click on a project opens its book: 250 000 journal lines, the row is selected', s.books === 1 && s.active === 0 && s.lines === 250000 && s.selected === tree.ltd, JSON.stringify(s));
   await snap('workbench-book');
   await click(TREE, tree.inc);
+
+  // the command palette: Ctrl+K, a search over what the workbench can do, Enter does it
+  const measureBefore = await ex('activeMeasure');
+  await page.keyboard.press('Control+k'); await page.waitForTimeout(150);
+  check('Ctrl+K opens the command palette, which lists every command', (await ex('paletteOpen')) && (await ex('paletteHits')) > 20, String(await ex('paletteHits')));
+  await type('measure budget');
+  check('typing narrows the list to the one command', (await ex('paletteHits')) === 1, String(await ex('paletteHits')));
+  await press('Enter');
+  check('Enter does it and closes the palette: the ledger on show is on the Budget measure', !(await ex('paletteOpen')) && (await ex('activeMeasure')) === 1 && measureBefore !== 1, `${measureBefore} -> ${await ex('activeMeasure')}`);
+  await page.keyboard.press('Control+k'); await page.waitForTimeout(100);
+  await press('Escape');
+  check('Escape closes it and does nothing', !(await ex('paletteOpen')) && (await ex('activeMeasure')) === 1);
+
   s = await state();
   check('a second project opens a second book, on show', s.books === 2 && s.active === 1 && s.lines === 120000, JSON.stringify(s));
   await click(TREE, tree.ltd);

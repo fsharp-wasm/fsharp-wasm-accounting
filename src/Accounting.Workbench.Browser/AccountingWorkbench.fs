@@ -155,6 +155,24 @@ let renameCaret () : int = match page.App.Model.Renaming with Some r -> r.Buf.Ca
 [<CompiledName("renameAnchor")>]
 let renameAnchor () : int = match page.App.Model.Renaming with Some r -> r.Buf.Anchor | None -> -1
 
+/// Whether the command palette is open, how many commands it lists for its query, and the measure of the ledger on show (-1: none).
+[<CompiledName("paletteOpen")>]
+let paletteOpen () : bool = page.App.Model.Palette.IsSome
+
+[<CompiledName("paletteHits")>]
+let paletteHits () : int =
+    let wb = page.App.Model
+    match wb.Palette with
+    | Some p -> (fst (Palette.hits Workbench.commands wb p)).Length
+    | None -> -1
+
+[<CompiledName("activeMeasure")>]
+let activeMeasure () : int =
+    let wb = page.App.Model
+    match Workbench.book wb wb.Active with
+    | Some b -> b.Ledger.Measure
+    | None -> -1
+
 [<CompiledName("deleting")>]
 let deleting () : bool = page.App.Model.Deleting <> ""
 

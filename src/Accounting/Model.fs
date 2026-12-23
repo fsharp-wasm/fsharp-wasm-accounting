@@ -36,14 +36,9 @@ type LineEdit =
     { Line: int; Buf: TextBuf }
     member e.Text = e.Buf.Text
 
-/// What a key does to a line of text, the same for a cell of the plan, a corrected amount and the name of an entry: the keys of `TextBuf` (the caret and the selection, by character, word
-/// and line), a character typed, Ctrl+X (the host has put the selection on the clipboard before it asks).  `None` is a key that is not the line's: Enter, Escape, Tab.
+/// What the host's chords are: a copy and a cut put text on the clipboard (the host does it: it has the clipboard), a paste asks for it, the others are keys of the toolkit.  What a key does
+/// to a line of text, the same for a cell of the plan, a corrected amount and the name of an entry, is `TextBuf.key` of the core.
 module Typing =
-    /// A character that was typed goes in at the caret; a control character is not text (what is pasted is another matter: `TextBuf.insert` makes its line breaks spaces).
-    let typed (t: string) (b: TextBuf) : TextBuf =
-        let clean = System.String(t.ToCharArray() |> Array.filter (fun c -> c >= ' ' && c <> '\u007F'))
-        if clean = "" then b else TextBuf.insert clean b
-
     /// What a chord of the host is: a copy and a cut put text on the clipboard (the host does it: it has the clipboard) and a paste asks for it, the others are keys of the toolkit (Shift is
     /// told apart by the host's own state of the modifiers, so `Ctrl+Shift+Left` is `Ctrl+Left` here).
     type Chord =
@@ -59,14 +54,6 @@ module Typing =
         | "Ctrl+V" -> Paste
         | other -> Press other
 
-    let key (shift: bool) (k: string) (b: TextBuf) : TextBuf option =
-        match TextBuf.key shift k b with
-        | Some r -> Some r
-        | None ->
-            if k = "Ctrl+X" then Some (snd (TextBuf.cut b))
-            elif k = "Space" then Some (typed " " b)
-            elif k.Length = 1 then Some (typed k b)
-            else None
 
 /// What a step of the plan did, for the status line: the cell, how many cells came out with another value (the cell itself, and what reads it), and what the engine did for it: how many
 /// calcs the step reached and how many of those it ran (the rest came out the same and were left alone).
@@ -456,7 +443,7 @@ module Model =
         match k with
         | "Enter" -> commitCorrection m
         | "Escape" -> { m with Correcting = None }
-        | _ -> (match Typing.key m.Shift k e.Buf with Some b -> { m with Correcting = Some { e with Buf = b } } | None -> m)
+        | _ -> (match TextBuf.key m.Shift k e.Buf with Some b -> { m with Correcting = Some { e with Buf = b } } | None -> m)
 
     /// What a key does while a cell is being written: the keys of the line of text, Enter and Tab keep it, Escape throws it away.
     let private editKey (m: Model) (e: Edit) (k: string) : Model =
@@ -468,7 +455,7 @@ module Model =
             (match Grid.key (mainFrame m1) false "Right" m1.Main with
              | Grid.Moved s -> { m1 with Main = s }
              | _ -> m1)
-        | _ -> (match Typing.key m.Shift k e.Buf with Some b -> { m with Editing = Some { e with Buf = b } } | None -> m)
+        | _ -> (match TextBuf.key m.Shift k e.Buf with Some b -> { m with Editing = Some { e with Buf = b } } | None -> m)
 
     /// What goes on the clipboard for a copy: the selected text of the line that is being written; with none being written, the text of the selected cell (what it was written as, or the
     /// budget of the ledger) or the amount of the selected line.  `None` when there is nothing to copy.
