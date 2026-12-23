@@ -735,6 +735,49 @@ let workbench =
             app.Dispatch(Pick "p4")
             app.Build(0.0f, narrower) |> ignore
             Expect.equal (app.Model.Books |> List.map (fun b -> b.Ledger.Viewport) |> List.distinct).Length 1 "a book that is opened later has the size of the others"
+        testCase "the commands: every one has an id of its own, and a key is the key of one command" <| fun () ->
+            let ids = Workbench.commands |> List.map (fun c -> c.Id)
+            Expect.equal (List.distinct ids).Length ids.Length "ids"
+            let keys = Workbench.commands |> List.collect (fun c -> c.Keys)
+            Expect.equal (List.distinct keys).Length keys.Length "keys"
+            Expect.isTrue (Workbench.commands |> List.forall (fun c -> c.Keys |> List.forall (fun k -> k.StartsWith "Ctrl+" || k.StartsWith "F"))) "no plain letter is a key: it starts a cell of the plan"
+        testCase "Ctrl+K opens the palette; typing narrows it; Enter does the lit command; Escape closes" <| fun () ->
+            let app = newApp ()
+            app.Dispatch(Pick "p3")
+            app.Dispatch(WbKey("Ctrl+K", false))
+            Expect.isTrue app.Model.Palette.IsSome "open"
+            app.Dispatch(WbText("measure budget", false))
+            let hits, _ = Palette.hits Workbench.commands app.Model app.Model.Palette.Value
+            Expect.equal (hits |> List.map (fun c -> c.Id)) [ "measure-1" ] "one command is left"
+            app.Dispatch(WbKey("Enter", false))
+            Expect.isTrue app.Model.Palette.IsNone "it is closed"
+            Expect.equal app.Model.Books.Head.Ledger.Measure 1 "and the measure is the budget"
+            app.Dispatch(WbKey("Ctrl+K", false))
+            app.Dispatch(WbKey("Escape", false))
+            Expect.isTrue app.Model.Palette.IsNone "Escape closes"
+        testCase "the palette takes the keys while it is open: they do not reach the ledger or the tree; a command that cannot be done is listed but does nothing" <| fun () ->
+            let app = newApp ()
+            app.Dispatch(Pick "p3")
+            let selected = app.Model.Books.Head.Ledger.Main.Selected
+            app.Dispatch(WbKey("Ctrl+K", false))
+            app.Dispatch(WbKey("Down", false))
+            app.Dispatch(WbKey("Right", false))
+            Expect.equal app.Model.Books.Head.Ledger.Main.Selected selected "the table did not move"
+            app.Dispatch(WbKey("Escape", false))
+            app.Dispatch(WbKey("Ctrl+K", false))
+            app.Dispatch(WbText("close the book", false))
+            app.Dispatch(WbKey("Enter", false))
+            Expect.equal app.Model.Books.Length 0 "the book is closed by its command"
+            app.Dispatch(WbKey("Ctrl+K", false))
+            app.Dispatch(WbText("table", false))
+            app.Dispatch(WbKey("Enter", false))
+            Expect.isTrue app.Model.Palette.IsNone "no book: the table commands cannot be done, Enter only closes"
+        testCase "Ctrl+Z and Ctrl+Y are commands of the list; while a cell is written they are not the commands'" <| fun () ->
+            let app = newApp ()
+            app.Dispatch(Pick "p3")
+            Expect.equal (Commands.resolve Workbench.commands app.Model "Ctrl+Z") (Some (InBook("p3", Undo))) "undo of the book on show"
+            Expect.equal (Commands.resolve Workbench.commands (Workbench.init Workspace.demo) "Ctrl+Z") None "no book, no undo"
+            Expect.isTrue ((Commands.resolve Workbench.commands app.Model "Ctrl+K").IsSome) "the palette is always there"
         testCase "rename: the caret moves and the selection extends as in any line of text; a paste goes in at the caret; a press in the field puts the caret there" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p3")
