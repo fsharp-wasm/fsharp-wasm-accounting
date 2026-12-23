@@ -105,6 +105,21 @@ try {
   await typeChar('@', true);
   check('so does a character of AltGr (the @ of a German keyboard)', (await ex('renaming')) === 12, String(await ex('renaming')));
   await press('Backspace');
+  // the name is a line of text with a caret: the arrows and Home move it, a character goes in at it, Ctrl and the arrows go by word
+  await press('Home'); await press('ArrowRight');
+  check('Home and the arrow move the caret in the name', (await ex('renameCaret')) === 1 && (await ex('renameAnchor')) === 1, `${await ex('renameCaret')} ${await ex('renameAnchor')}`);
+  await type('x');
+  check('a character goes in at the caret, not at the end', (await ex('renaming')) === 12 && (await ex('renameCaret')) === 2, `${await ex('renaming')} ${await ex('renameCaret')}`);
+  await press('Backspace');
+  check('Backspace takes the character before the caret', (await ex('renaming')) === 11 && (await ex('renameCaret')) === 1, `${await ex('renaming')} ${await ex('renameCaret')}`);
+  await page.keyboard.press('Control+ArrowRight'); await page.waitForTimeout(80);
+  check('Ctrl+Right goes to the start of the next word', (await ex('renameCaret')) === 5, String(await ex('renameCaret')));
+  await page.keyboard.press('Control+ArrowLeft'); await page.waitForTimeout(80);
+  check('Ctrl+Left goes back to the start of the word before', (await ex('renameCaret')) === 0, String(await ex('renameCaret')));
+  await page.keyboard.down('Shift'); await press('End'); await page.keyboard.up('Shift');
+  check('Shift and End select to the end of the name', (await ex('renameCaret')) === 11 && (await ex('renameAnchor')) === 0, `${await ex('renameCaret')} ${await ex('renameAnchor')}`);
+  await press('ArrowRight');
+  check('an arrow ends the selection at its end', (await ex('renameCaret')) === 11 && (await ex('renameAnchor')) === 11);
   await press('Enter');
   check('Enter keeps it: the entry has the new name', (await ex('renaming')) === -1 && (await name()) === 'Acme Zürich', `${await ex('renaming')} ${await name()}`);
   await press('F2');

@@ -4,6 +4,7 @@
 ///   onPointer(kind, x, y, button)   kind 0 down, 1 up, 2 move, 3 leave
 ///   onWheel(dx, dy)
 ///   onKey(kind)                     kind 0 down, 1 up; the key name is fetched with Gfx.pendingKey
+///   onChord()                       a chord (Ctrl+C, Ctrl+V, Ctrl+Left ...), fetched with Gfx.pendingKey: a copy, a cut and a paste go through the clipboard, the others are keys
 ///   onText()                        what the person typed (the character, as the platform made it), fetched with Gfx.pendingKey; the glue sends characters here and the other keys to onKey
 ///   frame(nowMs)                    build, resolve, draw (when the workbench changed, an event was taken: see CanvasHost.Frame)
 module Accounting.Browser.AccountingWorkbench
@@ -26,6 +27,15 @@ type Page() =
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
     member _.Size = Vec2.create host.Width host.Height
+
+    /// A chord of the host: a copy and a cut put what is selected on the clipboard, a paste takes the clipboard's text, the others are keys (Ctrl+Left, Ctrl+Backspace, Ctrl+A).
+    member this.Chord(name: string) =
+        let copy () = Workbench.clipboardText app.Model |> Option.iter (fun t -> Browser.Clipboard.writeText t ignore ignore)
+        match Typing.chord name with
+        | Typing.Copy -> copy ()
+        | Typing.Cut -> copy (); this.Input(KeyDown "Ctrl+X") |> ignore
+        | Typing.Paste -> Browser.Clipboard.readText (fun t -> app.Dispatch(WbPaste t)) ignore
+        | Typing.Press k -> this.Input(KeyDown k) |> ignore
     member _.Frame(nowMs: float) =
         // the workbench changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
         if app.Version <> seen then
@@ -84,6 +94,9 @@ let onKey (kind: int) : unit =
 [<CompiledName("onText")>]
 let onText () : unit = page.Input(TextInput(Gfx.pendingKey ())) |> ignore
 
+[<CompiledName("onChord")>]
+let onChord () : unit = page.Chord(Gfx.pendingKey ())
+
 [<CompiledName("frame")>]
 let frame (nowMs: float) : unit = page.Frame nowMs
 
@@ -134,6 +147,13 @@ let nameAt (i: int) : int =
 /// 1 while a name is being typed, and how many characters have been typed (-1 when none is).
 [<CompiledName("renaming")>]
 let renaming () : int = match page.App.Model.Renaming with Some r -> r.Text.Length | None -> -1
+
+/// Where the caret is in the name that is typed, and where the selection began (-1 when none is typed).
+[<CompiledName("renameCaret")>]
+let renameCaret () : int = match page.App.Model.Renaming with Some r -> r.Buf.Caret | None -> -1
+
+[<CompiledName("renameAnchor")>]
+let renameAnchor () : int = match page.App.Model.Renaming with Some r -> r.Buf.Anchor | None -> -1
 
 [<CompiledName("deleting")>]
 let deleting () : bool = page.App.Model.Deleting <> ""

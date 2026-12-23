@@ -4,6 +4,7 @@
 ///   onPointer(kind, x, y, button)   kind 0 down, 1 up, 2 move, 3 leave
 ///   onWheel(dx, dy)
 ///   onKey(kind)                     kind 0 down, 1 up; the key name is fetched with Gfx.pendingKey
+///   onChord()                       a chord (Ctrl+C, Ctrl+V, Ctrl+Left ...), fetched with Gfx.pendingKey: a copy, a cut and a paste go through the clipboard, the others are keys
 ///   onText()                        what the person typed (the character, as the platform made it), fetched with Gfx.pendingKey; the glue sends characters here and the other keys to onKey
 ///   frame(nowMs)                    build, resolve, draw (when the model changed, an event was taken: see CanvasHost.Frame)
 ///   lines()                         how many journal lines there are
@@ -31,6 +32,15 @@ type Page() =
     member _.App = app
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
+
+    /// A chord of the host: a copy and a cut put what is selected on the clipboard, a paste takes the clipboard's text, the others are keys (Ctrl+Left, Ctrl+Backspace, Ctrl+A).
+    member this.Chord(name: string) =
+        let copy () = Model.clipboardText app.Model |> Option.iter (fun t -> Browser.Clipboard.writeText t ignore ignore)
+        match Typing.chord name with
+        | Typing.Copy -> copy ()
+        | Typing.Cut -> copy (); host.Input(KeyDown "Ctrl+X") |> ignore
+        | Typing.Paste -> Browser.Clipboard.readText (fun t -> app.Dispatch(Pasted t)) ignore
+        | Typing.Press k -> host.Input(KeyDown k) |> ignore
     member _.Frame(nowMs: float) =
         // the model changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
         if app.Version <> seen then
@@ -67,6 +77,9 @@ let onKey (kind: int) : unit =
 
 [<CompiledName("onText")>]
 let onText () : unit = page.Input(TextInput(Gfx.pendingKey ())) |> ignore
+
+[<CompiledName("onChord")>]
+let onChord () : unit = page.Chord(Gfx.pendingKey ())
 
 [<CompiledName("lines")>]
 let lines () : int = page.App.Model.Facts.Count
@@ -145,6 +158,13 @@ let planEditing () : bool = page.App.Model.Editing.IsSome
 /// How many characters have been typed into the cell that is being written (a string does not cross the export as a value the test can compare).
 [<CompiledName("planEditLength")>]
 let planEditLength () : int = match page.App.Model.Editing with Some e -> e.Text.Length | None -> -1
+
+/// Where the caret is in the cell that is being written, and where the selection began (equal: nothing is selected); -1 when none is written.
+[<CompiledName("planCaret")>]
+let planCaret () : int = match page.App.Model.Editing with Some e -> e.Buf.Caret | None -> -1
+
+[<CompiledName("planAnchor")>]
+let planAnchor () : int = match page.App.Model.Editing with Some e -> e.Buf.Anchor | None -> -1
 
 [<CompiledName("budgetTotal")>]
 let budgetTotal () : float = FSharp.Wasm.Frame.Cube.value page.App.Model.Cube 1 0 0

@@ -2,6 +2,7 @@ namespace Accounting
 
 open FSharp.Math
 open FSharp.Wasm.Frame
+open FSharp.Wasm.Edit
 open FSharp.Wasm.Icons
 open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
@@ -12,8 +13,12 @@ open FSharp.Gui
 /// The ledger of one project: made when the project is opened, dropped when its tab is closed.
 type Book = { Project: string; Ledger: Model }
 
-/// The name of an entry being typed.  It starts out selected as a whole: the first character typed replaces it, and Backspace takes all of it away.
-type Renaming = { Target: string; Text: string; Selected: bool }
+/// The name of an entry being typed.  It starts out selected as a whole: the first character typed replaces it, and Backspace takes all of it away; the caret moves and the selection
+/// extends as in any line of text (`TextBuf`).
+type Renaming =
+    { Target: string; Buf: TextBuf }
+    member r.Text = r.Buf.Text
+    member r.Selected = TextBuf.hasSelection r.Buf
 
 /// The accounting workbench: the shell of the gui library around a tree of projects (groups and the companies in them) and the books that are open, each with the ledger of the single-page grid.
 type Workbench =
@@ -51,6 +56,10 @@ type WbMsg =
     | AddGroup
     | BeginRename
     | NameText of string
+    /// the caret goes to this place of the name (a press in it), and with `true` the selection is extended to it (a drag)
+    | NameCaret of int * bool
+    /// a text from the clipboard: into the name that is typed, or into the ledger on show
+    | WbPaste of string
     | CommitRename
     | CancelRename
     | AskDelete
@@ -180,7 +189,7 @@ module Workbench =
 
     let private beginRename (wb: Workbench) : Workbench =
         match selected wb with
-        | Some e when idle wb -> { wb with Renaming = Some { Target = e.Id; Text = e.Name; Selected = true } }
+        | Some e when idle wb -> { wb with Renaming = Some { Target = e.Id; Buf = TextBuf.selectedAll e.Name } }
         | _ -> wb
 
     /// A new entry in the group that is selected (or beside the project that is): selected, on show, and waiting for its name.
@@ -229,19 +238,11 @@ module Workbench =
         | Some e when idle wb -> reveal { wb with Space = f wb.Space e } e.Id
         | _ -> wb
 
-    /// A character typed into a name: it replaces what is selected, otherwise it ends the name.  A control character is not text.
-    let private typeInto (r: Renaming) (text: string) : Renaming =
-        let typed = TextEdit.typed text ""
-        if typed = "" then r else { r with Text = (if r.Selected then "" else r.Text) + typed; Selected = false }
-
     let private renameKey (wb: Workbench) (r: Renaming) (k: string) : Workbench =
         match k with
         | "Enter" -> commitRename wb
         | "Escape" -> { wb with Renaming = None }
-        | "Backspace" -> { wb with Renaming = Some { r with Text = (if r.Selected || r.Text.Length = 0 then "" else r.Text.Substring(0, r.Text.Length - 1)); Selected = false } }
-        | "Space" -> { wb with Renaming = Some(typeInto r " ") }
-        | _ when k.Length = 1 -> { wb with Renaming = Some(typeInto r k) }      // a longer name is a key of the keyboard (Down, Tab), not text
-        | _ -> wb
+        | _ -> (match Typing.key wb.Shift k r.Buf with Some b -> { wb with Renaming = Some { r with Buf = b } } | None -> wb)      // a longer name is a key of the keyboard (Down, Tab), not text
 
     let private same (a: Vec2) (b: Vec2) : bool = a.X = b.X && a.Y = b.Y
 
@@ -261,7 +262,12 @@ module Workbench =
         | AddProject -> add clock wb Kind.Project
         | AddGroup -> add clock wb Kind.Group
         | BeginRename -> beginRename wb
-        | NameText t -> (match wb.Renaming with Some r -> { wb with Renaming = Some { r with Text = t; Selected = false } } | None -> wb)
+        | NameText t -> (match wb.Renaming with Some r -> { wb with Renaming = Some { r with Buf = TextBuf.create t } } | None -> wb)
+        | NameCaret(i, extend) -> (match wb.Renaming with Some r -> { wb with Renaming = Some { r with Buf = TextBuf.moveTo i extend r.Buf } } | None -> wb)
+        | WbPaste t ->
+            (match wb.Renaming with
+             | Some r -> { wb with Renaming = Some { r with Buf = TextBuf.insert t r.Buf } }
+             | None -> if wb.Deleting = "" && wb.Active <> "" then update clock wb (InBook(wb.Active, Pasted t)) else wb)
         | CommitRename -> commitRename wb
         | CancelRename -> { wb with Renaming = None }
         | AskDelete -> (match selected wb with Some e when idle wb -> { wb with Deleting = e.Id } | _ -> wb)
@@ -281,7 +287,7 @@ module Workbench =
         | WbText(t, inExplorer) ->
             // what a person typed, as the platform made it (an umlaut, an AltGr character): into the name, or as the character that it is into the ledger on show
             (match wb.Renaming with
-             | Some r -> { wb with Renaming = Some(typeInto r t) }
+             | Some r -> { wb with Renaming = Some { r with Buf = Typing.typed t r.Buf } }
              | None -> if wb.Deleting = "" && not inExplorer && wb.Active <> "" then update clock wb (InBook(wb.Active, Key t)) else wb)
         | WbKey(k, inExplorer) ->
             match wb.Renaming with
@@ -382,7 +388,9 @@ module Workbench =
         let extra, extraH =
             match wb.Renaming with
             | Some r ->
-                let field = TextField.viewSelected ui "wb/name" "Name" (fun t -> ui.Send(NameText t)) r.Selected { Value = r.Text; Placeholder = "Name"; Width = w - 16.0f }
+                let field =
+                    TextField.viewEditing ui "wb/name" "Name" (fun t -> ui.Send(NameText t)) (fun i extend -> ui.Send(NameCaret(i, extend)))
+                        { Value = r.Text; Placeholder = "Name"; Width = w - 16.0f; Height = 0.0f; Caret = r.Buf.Caret; Anchor = r.Buf.Anchor; Active = true }
                 shift 8.0f 0.0f field, th.ControlHeight + 8.0f
             | None ->
                 let s, eh = confirmation ui wb w
@@ -499,6 +507,12 @@ module Workbench =
           View = fun ui size wb -> view ui wb size }
 
     /// A host that runs the workbench over a workspace.  A message is handled at once, so that what a click does is on the screen in the next frame.
+    /// What a copy puts on the clipboard: the selected text of the name that is typed, or what the ledger on show copies (see `Model.clipboardText`).
+    let clipboardText (wb: Workbench) : string option =
+        match wb.Renaming with
+        | Some r -> (let t = TextBuf.selected r.Buf in if t = "" then None else Some t)
+        | None -> if wb.Deleting = "" then (match book wb wb.Active with Some b -> Model.clipboardText b.Ledger | None -> None) else None
+
     let start (text: ITextEngine) (space: Workspace) (clock: unit -> float) : Host<Workbench, WbMsg> = Host(text, program clock, init space, clock)
 
 /// What runs the workbench: see `Workbench.start`.
