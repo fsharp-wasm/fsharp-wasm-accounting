@@ -58,6 +58,11 @@ costs a frame the same as one of eighty. See [`FSharp.Wasm.Frame`](https://githu
   `=SUM(A1:C1)`) and the ledger by name (`=Actual*1.1`, `=Budget+100`). **Enter** and **Tab** keep it, **Escape** throws it away, **Delete** empties the cell, **Ctrl+Z** and **Ctrl+Y** take a step back and do it again.
   Every total above the cell moves by the difference and the variance follows; a formula marks its cell `ƒ`, a typed number `•`. The **History** tab lists the steps, newest first, with what the engine did for each:
   how many calcs it reached, how many ran, how many it left alone because they came out the same, and how many came out with another value.
+- **Ranges**: **Shift** with the arrows, **Shift+click** and a **drag** select the rectangle between two cells. **Ctrl+C** puts it on the clipboard as a spreadsheet does (tabs between the cells, a plan cell as what it
+  was written as, a formula as the formula), so a block goes to and from a spreadsheet; **Ctrl+V** writes a block into the plan from the selected cell (a total in its way is left out), one value over a range fills it; **Delete**
+  and **Ctrl+X** empty the cells of the range; **Ctrl+D** fills the first line of the range down over the rest, **Ctrl+R** the first column right (a lone cell takes what is above it). Each is **one step** on the tape,
+  so one **Ctrl+Z** takes a whole block back. A formula is filled as it is written and reads the cell it lands in (`=Actual*1.1`).
+- **Ctrl+K** opens the **command palette** of the workbench (the explorer's tools, undo and redo, the table and the measure, fill, open and fold all, close the book), with the key of each command shown.
 - **Correct the ledger**: in the tab of the lines behind a cell, select the **Actual** amount of a journal line and type (or **F2**) a number; **Enter** keeps it, **Escape** throws it away, **Delete**
   takes the correction back to what the ledger said. A corrected amount is marked `•`, and the formula bar says what the ledger had. It is a step of the same document as the budget: it is on the tape and
   in the History tab, **Ctrl+Z** and **Ctrl+Y** take it back and do it again, and one flush of the engine runs it: the cube is built again from the lines (one pass), the formulas that read `Actual` are

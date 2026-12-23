@@ -130,6 +130,14 @@ module Planning =
         let value = if text.Trim() = "" then Nil else Atom.Text text
         done' p (p.Timeline.Do(label, fun tx -> tx.Put(p.Node, "cells", key account period, value)))
 
+    /// Write the texts of several cells, each an account, a month and what is written, as one step on the tape: one undo takes them all back.  An empty text clears the cell.
+    let writeMany (p: Planning) (label: string) (cells: (int * int * string) list) : Applied * int =
+        p.Changed.Clear()
+        for (account, period, _) in cells do p.Sheet.Peek(cellAt account period) |> ignore
+        done' p (p.Timeline.Do(label, fun tx ->
+            for (account, period, text) in cells do
+                tx.Put(p.Node, "cells", key account period, (if text.Trim() = "" then Nil else Atom.Text text))))
+
     /// The key of a journal line in the document.
     let private lineKey (line: int) : string = string line
 

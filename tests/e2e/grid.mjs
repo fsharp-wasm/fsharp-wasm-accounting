@@ -163,6 +163,46 @@ try {
   check('and Ctrl+Z again takes the first back: the ledger\'s budget', Math.abs((await ex('budgetTotal')) - ledgerBudget) < 1e-6, `${await ex('budgetTotal')} vs ${ledgerBudget}`);
   await page.keyboard.press('Control+y'); await page.waitForTimeout(150);
   check('Ctrl+Y does it again', Math.abs((await ex('budgetTotal')) - written) < 1e-6, `${await ex('budgetTotal')} vs ${written}`);
+  // ranges: Shift and the arrows, a drag, Shift and a click; a block copied as the text a spreadsheet copies, pasted, filled, emptied, and each of them one undo
+  const cellsBefore = await ex('planCells');
+  const stepsBeforeRange = await ex('planSteps');
+  await page.mouse.click(...cell(1, 1)); await page.waitForTimeout(150);
+  check('a click selects one cell', (await ex('rangeCount')) === 1, String(await ex('rangeCount')));
+  await page.keyboard.down('Shift'); await press('ArrowDown'); await press('ArrowRight'); await page.keyboard.up('Shift');
+  check('Shift and the arrows stretch it into a range of two lines by two columns', (await ex('rangeCount')) === 4, String(await ex('rangeCount')));
+  await press('ArrowDown');
+  check('a move without Shift leaves the range', (await ex('rangeCount')) === 1, String(await ex('rangeCount')));
+  const [dx0, dy0] = cell(4, 1); const [dx1, dy1] = cell(6, 3);
+  await page.mouse.move(dx0, dy0); await page.mouse.down(); await page.mouse.move(dx1, dy1, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(150);
+  check('a drag from one cell to another selects the rectangle between them: three lines by three columns', (await ex('rangeCount')) === 9, String(await ex('rangeCount')));
+  if (shot) await page.screenshot({ path: `${shot}/grid-range.png` });
+  await page.keyboard.down('Shift'); await page.mouse.click(...cell(7, 4)); await page.keyboard.up('Shift'); await page.waitForTimeout(150);
+  check('Shift and a click stretches it from where the drag started: four lines by four columns', (await ex('rangeCount')) === 16, String(await ex('rangeCount')));
+  await page.keyboard.press('Control+c'); await page.waitForTimeout(250);
+  const block = await page.evaluate(() => navigator.clipboard.readText());
+  const blockRows = block.split('\r\n').filter((l) => l !== '');
+  check('Ctrl+C puts the range on the clipboard as a spreadsheet copies it: four lines of four cells with tabs between', blockRows.length === 4 && blockRows.every((l) => l.split('\t').length === 4), JSON.stringify(block).slice(0, 120));
+  await page.mouse.click(...cell(1, 1)); await page.waitForTimeout(150);
+  await page.keyboard.press('Control+v'); await page.waitForTimeout(300);
+  check('Ctrl+V writes the block into the plan from the selected cell as one step, and the block is the selection', (await ex('planSteps')) === stepsBeforeRange + 1 && (await ex('planCells')) > cellsBefore && (await ex('rangeCount')) === 16,
+    `${await ex('planSteps')} steps, ${await ex('planCells')} cells, ${await ex('rangeCount')} selected`);
+  const cellsPasted = await ex('planCells');
+  // fill down from a line that is a cell of the plan (the one the typing above used): its first cell goes into the two below
+  await page.mouse.click(...cell(3, 3)); await page.waitForTimeout(100);
+  await page.keyboard.down('Shift'); await press('ArrowDown'); await press('ArrowDown'); await page.keyboard.up('Shift');
+  const stepsBeforeFill = await ex('planSteps');
+  await page.keyboard.press('Control+d'); await page.waitForTimeout(250);
+  check('Ctrl+D fills the first line of the range down over the rest: one step', (await ex('planSteps')) === stepsBeforeFill + 1 && (await ex('planCells')) > cellsPasted, `${await ex('planSteps')} vs ${stepsBeforeFill}, ${await ex('planCells')} vs ${cellsPasted}`);
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(150);
+  check('and one undo takes the fill back', (await ex('planCells')) === cellsPasted, String(await ex('planCells')));
+  await page.keyboard.down('Shift'); await press('ArrowDown'); await press('ArrowRight'); await press('ArrowRight'); await page.keyboard.up('Shift');
+  await press('Delete');
+  check('Delete empties the cells of the range in one step', (await ex('planCells')) < cellsPasted, `${cellsPasted} -> ${await ex('planCells')}`);
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(150);
+  check('and one undo brings them all back', (await ex('planCells')) === cellsPasted, String(await ex('planCells')));
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(150);
+  check('the paste is undone by one undo too: the plan is what it was before the range', (await ex('planCells')) === cellsBefore, `${await ex('planCells')} vs ${cellsBefore}`);
+  await page.mouse.click(...cell(3, 3)); await page.waitForTimeout(150);
   // the ledger: the booked amount of a journal line, corrected in the tab of its lines (the same document, the same tape, the same undo)
   await press('Enter');
   check('Enter opens the lines behind the cell of the plan in a tab', (await ex('activeTab')) >= 2, String(await ex('activeTab')));
