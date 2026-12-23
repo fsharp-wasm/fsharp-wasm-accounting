@@ -194,6 +194,17 @@ module Model =
             | Some (r, c) -> leafAt m r c
             | None -> None
 
+        /// The cells of the plan inside the range that is selected, with their place in the table: row, column, account, month.  A range of other cells (the totals, the other measures) has none.
+        let inRange (m: Model) : (int * int * int * int) list =
+            match Grid.span m.Main with
+            | Some(r0, c0, r1, c1) when m.Tab = "pivot" ->
+                [ for r in r0 .. r1 do
+                    for c in c0 .. c1 do
+                        match leafAt m r c with
+                        | Some(account, period) -> yield (r, c, account, period)
+                        | None -> () ]
+            | _ -> []
+
         let cellName (m: Model) (account: int) (period: int) : string =
             Ledger.leafLabel m.Facts Ledger.Accounts account + " · " + Ledger.leafLabel m.Facts Ledger.Periods period
 
@@ -398,12 +409,51 @@ module Model =
         let r = Planning.redo m.G
         stepped { m with Editing = None; Correcting = None } (lastLabel m) r
 
-    /// Empty the cell of the plan that is selected: the ledger's budget is there again.
-    let private clearPlanCell (m: Model) : Model =
-        match Plan.selected m with
-        | Some (account, period) when Planning.source m.G account period <> "" ->
-            let cell = Plan.cellName m account period
-            stepped m cell (Some (Planning.write m.G (cell + " cleared") account period ""))
+    /// Write texts into cells of the plan as one step on the tape.  A cell that already holds the text is left alone; with nothing left to write there is no step.  `what` is how the status line and the
+    /// tape name it.
+    let private writeCells (m: Model) (what: string) (cells: (int * int * string) list) : Model =
+        match cells |> List.filter (fun (account, period, text) -> Planning.source m.G account period <> text) with
+        | [] -> m
+        | changed -> stepped m what (Some(Planning.writeMany m.G what changed))
+
+    /// Empty the cells of the plan that are selected, a range at once: the ledger's budget is there again.
+    let private clearPlanCells (m: Model) : Model =
+        match Plan.inRange m with
+        | [ (_, _, account, period) ] -> writeCells m (Plan.cellName m account period + " cleared") [ (account, period, "") ]
+        | cells -> writeCells m (sprintf "%d cells cleared" cells.Length) [ for (_, _, account, period) in cells -> (account, period, "") ]
+
+    /// What the cell at a place of the table says as plain text, for the clipboard: a cell of the plan what was written into it (or the budget of the ledger as a number), another cell its number.
+    let private plainText (m: Model) (r: int) (c: int) : string =
+        match Plan.leafAt m r c with
+        | Some(account, period) -> startText m account period
+        | None -> Value.numberText (Cube.value m.Cube m.Measure m.Rows.[r] m.Cols.[c])
+
+    /// A range of the table as the text a spreadsheet copies: a line for every row, a tab between the cells.
+    let private rangeText (m: Model) : string option =
+        match Grid.span m.Main with
+        | Some(r0, c0, r1, c1) when m.Tab = "pivot" && Grid.selectedCount m.Main > 1 ->
+            Some(Csv.writeWith '\t' [| for r in r0 .. r1 -> [| for c in c0 .. c1 -> plainText m r c |] |])
+        | _ -> None
+
+    /// Fill what the first row of the range holds down over the rest of it, or what is to the left of the first column to the right (a lone cell takes what is above it, or to its left): one step.
+    /// A formula is copied as it is written: it names the cell it stands in (`Actual`, `Budget`), so it reads the cell it is filled into.
+    let private fill (down: bool) (m: Model) : Model =
+        match Grid.span m.Main with
+        | Some(r0, c0, r1, c1) when m.Tab = "pivot" ->
+            let single = r0 = r1 && c0 = c1
+            let source (r: int) (c: int) : string option =
+                match Plan.leafAt m r c with
+                | Some(account, period) -> Some(startText m account period)
+                | None -> None
+            let cells =
+                [ for r in r0 .. r1 do
+                    for c in c0 .. c1 do
+                        let fromR, fromC = if down then ((if single then r - 1 else r0), c) else (r, (if single then c - 1 else c0))
+                        if (r, c) <> (fromR, fromC) && fromR >= 0 && fromC >= 0 then
+                            match source fromR fromC, Plan.leafAt m r c with
+                            | Some text, Some(account, period) -> yield (account, period, text)
+                            | _ -> () ]
+            writeCells m (sprintf "Filled %d cells %s" cells.Length (if down then "down" else "right")) cells
         | _ -> m
 
     // ── correcting the ledger: every correction of a booked amount is a step on the same tape ──
@@ -466,8 +516,28 @@ module Model =
         | None, Some c -> nonEmpty (TextBuf.selected c.Buf)
         | None, None ->
             match Plan.selected m with
-            | Some (account, period) -> nonEmpty (startText m account period)
-            | None -> (match Lines.selected m with Some line -> nonEmpty (amountText m line) | None -> None)
+            | Some (account, period) -> (match rangeText m with Some t -> Some t | None -> nonEmpty (startText m account period))
+            | None -> (match rangeText m with Some t -> Some t | None -> (match Lines.selected m with Some line -> nonEmpty (amountText m line) | None -> None))
+
+    /// A block of text from the clipboard (what a spreadsheet copies: lines of cells with tabs between them) goes into the cells of the plan from the first cell of the selection on, a cell of the
+    /// plan for every cell of the block, as one step; the cells of the block that fall on a total or another measure are left out.  One value pasted over a range fills the range.  The block is
+    /// then the selection.
+    let private pasteBlock (m: Model) (text: string) : Model =
+        match Csv.parseWith '\t' text, Grid.span m.Main with
+        | Ok records, Some(r0, c0, r1, c1) when records.Length > 0 ->
+            let one = records.Length = 1 && records.[0].Length = 1
+            let place =
+                if one then [ for r in r0 .. r1 do for c in c0 .. c1 -> (r, c, records.[0].[0]) ]
+                else [ for i in 0 .. records.Length - 1 do for j in 0 .. records.[i].Length - 1 -> (r0 + i, c0 + j, records.[i].[j]) ]
+            let cells = [ for (r, c, t) in place do match Plan.leafAt m r c with Some(account, period) -> yield (account, period, t.Trim()) | None -> () ]
+            let rows = records.Length
+            let cols = records |> Array.map (fun r -> r.Length) |> Array.max
+            let landed = writeCells m (sprintf "Pasted %d cells" cells.Length) cells
+            if one then landed
+            else
+                let last = (min (m.Rows.Length - 1) (r0 + rows - 1), min (m.Cols.Length - 1) (c0 + cols - 1))
+                { landed with Main = { landed.Main with Selected = Some last; Anchor = (if last = (r0, c0) then None else Some(r0, c0)) } }
+        | _ -> m
 
     /// A text from the clipboard.  Into the line that is being written it goes at the caret (as one line); a cell of the plan that is selected and not being written takes it as it is, as one
     /// step on the tape: the cell holds what was pasted, as if it had been typed and kept.
@@ -475,6 +545,7 @@ module Model =
         match m.Editing, m.Correcting with
         | Some e, _ -> { m with Editing = Some { e with Buf = TextBuf.insert text e.Buf } }
         | None, Some c -> { m with Correcting = Some { c with Buf = TextBuf.insert text c.Buf } }
+        | None, None when m.Tab = "pivot" && (text.Contains "\t" || text.Contains "\n" || Grid.selectedCount m.Main > 1) -> pasteBlock m text
         | None, None ->
             let t = (TextBuf.line text).Trim()
             if t = "" then m
@@ -514,7 +585,10 @@ module Model =
             | "Undo" -> undoEdit m
             | "Redo" -> redoEdit m
             | "F2" -> if (Lines.selected m).IsSome then beginCorrection m None else beginEdit m None
-            | "Delete" when (Plan.selected m).IsSome -> clearPlanCell m
+            | "Ctrl+D" -> fill true m
+            | "Ctrl+R" -> fill false m
+            | "Ctrl+X" when (Plan.selected m).IsSome -> clearPlanCells m
+            | "Delete" when (Plan.selected m).IsSome -> clearPlanCells m
             | "Delete" when (Lines.selected m).IsSome -> uncorrectLine m
             | _ when k.Length = 1 && k <> " " && (Plan.selected m).IsSome -> beginEdit m (Some k)
             | _ when k.Length = 1 && k <> " " && (Lines.selected m).IsSome -> beginCorrection m (Some k)

@@ -146,6 +146,10 @@ let selectedCol () : int =
 let frame (nowMs: float) : unit = page.Frame nowMs
 
 /// The plan: how many cells hold something, how many steps are on the tape, whether a cell is being written and the text typed so far, and the grand total of the Budget measure.
+/// How many cells the selection of the table holds (a range, or the one cell that has the cursor).
+[<CompiledName("rangeCount")>]
+let rangeCount () : int = FSharp.Gui.Grid.selectedCount page.App.Model.Main
+
 [<CompiledName("planCells")>]
 let planCells () : int = Planning.count page.App.Model.G
 

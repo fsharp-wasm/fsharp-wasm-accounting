@@ -286,6 +286,8 @@ module Workbench =
           for i in 0 .. Model.measureCount - 1 do
               yield Commands.make ("measure-" + string i) "View" ("Measure: " + Model.measureName i) [] (inBook (SetMeasure i)) |> Commands.whenEnabled bookOn
                     |> Commands.whenActive (fun wb -> (match book wb wb.Active with Some b -> b.Ledger.Measure = i | None -> false))
+          yield Commands.make "fill-down" "Edit" "Fill down: the first row of the selection into the rest" [ "Ctrl+D" ] (inBook (Key "Ctrl+D")) |> Commands.withIcon (icon Lucide.arrowDown) |> Commands.whenEnabled bookOn
+          yield Commands.make "fill-right" "Edit" "Fill right: the first column of the selection into the rest" [ "Ctrl+R" ] (inBook (Key "Ctrl+R")) |> Commands.withIcon (icon Lucide.indentIncrease) |> Commands.whenEnabled bookOn
           yield Commands.make "open-all" "View" "Open every row and column" [] (inBook (Fold true)) |> Commands.whenEnabled bookOn
           yield Commands.make "fold-all" "View" "Fold every row and column" [] (inBook (Fold false)) |> Commands.whenEnabled bookOn
           yield Commands.make "close-book" "View" "Close the book on show" [] (fun wb -> CloseBook wb.Active) |> Commands.whenEnabled bookOn

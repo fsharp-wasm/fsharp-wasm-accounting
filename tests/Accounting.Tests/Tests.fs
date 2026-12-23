@@ -189,7 +189,12 @@ let private placeOf (tree: Hierarchy) (shown: int[]) (leaf: int) : int =
 
 /// Select the cell of an account and a month (accounts × periods).
 let private select (account: int) (period: int) (m: Model) : Model =
-    m |> send [ GridState("pivot", { m.Main with Selected = Some(placeOf m.Cube.RowTree m.Rows account, placeOf m.Cube.ColTree m.Cols period) }) ]
+    m |> send [ GridState("pivot", { m.Main with Selected = Some(placeOf m.Cube.RowTree m.Rows account, placeOf m.Cube.ColTree m.Cols period); Anchor = None }) ]
+
+/// The first line of the table at or after `from` that starts a run of `n` lines that are cells of the plan in the column of the first month: the table has its totals between the accounts.
+let private runOfCells (m: Model) (from: int) (n: int) : int =
+    let c = placeOf m.Cube.ColTree m.Cols 0
+    [ from .. m.Rows.Length - n ] |> List.find (fun r -> [ 0 .. n - 1 ] |> List.forall (fun i -> (Model.Plan.leafAt m (r + i) c).IsSome))
 
 /// Write `text` into a cell of the plan the way a person does: select it, type, Enter.
 let private put (account: int) (period: int) (text: string) (m: Model) : Model =
@@ -247,6 +252,76 @@ let plan =
             let dragged = at2 |> send [ Caret(6, true) ]
             Expect.equal (dragged.Editing |> Option.map (fun e -> TextBuf.selected e.Buf)) (Some "ctua") "a drag"
             Expect.equal ((m |> send [ EditText "5" ]).Editing |> Option.map (fun e -> e.Text)) (Some "5") "the platform's text"
+        testCase "a range: Shift and the arrows stretch it; a copy is a block of tabs and lines; a paste writes the block as one step; Delete empties the range; undo takes each back in one" <| fun () ->
+            let at (account: int) (period: int) (m: Model) = (placeOf m.Cube.RowTree m.Rows account, placeOf m.Cube.ColTree m.Cols period)
+            let m0 = planModel () |> put 0 0 "100" |> put 0 1 "200" |> put 1 0 "300" |> put 1 1 "=Actual*2"
+            let from = m0 |> select 0 0
+            let ranged = { from with Shift = true } |> send [ Key "Down"; Key "Right" ]
+            Expect.equal (Grid.selectedCount ranged.Main) 4 "two rows by two columns"
+            Expect.equal (Model.Plan.inRange ranged |> List.length) 4 "all four are cells of the plan"
+            let text = (Model.clipboardText ranged).Value
+            let rows = (FSharp.Wasm.Data.Csv.parseWith '\t' text |> Result.defaultValue [||])
+            Expect.equal (rows.[0].[0], rows.[0].[1], rows.[1].[0], rows.[1].[1]) ("100", "200", "300", "=Actual*2") "what the cells were written as, a formula as the formula, separated by tabs and lines"
+            // paste the block two lines lower: another account's two months
+            // the table has its totals between the accounts: the block lands on the lines that follow in the table, not on the next account numbers
+            let r4 = runOfCells ranged (fst (at 1 0 ranged) + 1) 2
+            let c0 = snd (at 0 0 ranged)
+            let target = { ranged with Main = { ranged.Main with Selected = Some(r4, c0); Anchor = None } }
+            let topLeft = Model.Plan.leafAt target r4 c0 |> Option.get
+            let below = Model.Plan.leafAt target (r4 + 1) c0
+            let beside = Model.Plan.leafAt target r4 (c0 + 1)
+            let diagonal = Model.Plan.leafAt target (r4 + 1) (c0 + 1)
+            Expect.isTrue (below.IsSome && beside.IsSome && diagonal.IsSome) "the block has room: four cells of the plan"
+            // the graph is one store that the models of a run share: count before the step
+            let stepsBefore = (Planning.tape target.G).Length
+            let pasted = target |> send [ Pasted text ]
+            Expect.equal (Planning.tape pasted.G).Length (stepsBefore + 1) "four cells, one step on the tape"
+            Expect.approxEqual (budget pasted (fst topLeft) (snd topLeft)) 100.0 1e-9 "top left"
+            Expect.approxEqual (budget pasted (fst below.Value) (snd below.Value)) 300.0 1e-9 "below it"
+            Expect.equal (Planning.source pasted.G (fst diagonal.Value) (snd diagonal.Value)) "=Actual*2" "a formula is pasted as written, so it reads the cell it is in"
+            Expect.equal (Grid.selectedCount pasted.Main) 4 "the pasted block is the selection"
+            let undone = pasted |> send [ Key "Undo" ]
+            Expect.equal (Planning.source undone.G (fst topLeft) (snd topLeft), Planning.source undone.G (fst diagonal.Value) (snd diagonal.Value)) ("", "") "one undo takes the whole block back"
+            // one value over a range fills it
+            let filled = ranged |> send [ Pasted "7" ]
+            Expect.equal ([ 0, 0; 0, 1; 1, 0; 1, 1 ] |> List.map (fun (a, p) -> budget filled a p)) [ 7.0; 7.0; 7.0; 7.0 ] "the value in every cell of the range"
+            // Delete empties the range, in one step
+            let stepsBeforeDelete = (Planning.tape ranged.G).Length
+            let emptied = ranged |> send [ Key "Delete" ]
+            Expect.equal ([ 0, 0; 0, 1; 1, 0; 1, 1 ] |> List.map (fun (a, p) -> Planning.source emptied.G a p)) [ ""; ""; ""; "" ] "all four are empty"
+            Expect.equal (Planning.tape emptied.G).Length (stepsBeforeDelete + 1) "one step"
+            Expect.equal (emptied.LastRecalc |> Option.map (fun r -> r.Cell)) (Some "4 cells cleared") "and the status line says how many"
+        testCase "fill down and fill right: the first row (column) of the selection goes into the rest, one step; a lone cell takes what is above it" <| fun () ->
+            let at (account: int) (period: int) (m: Model) = (placeOf m.Cube.RowTree m.Rows account, placeOf m.Cube.ColTree m.Cols period)
+            let leaf (m: Model) (r: int) (c: int) = Model.Plan.leafAt m r c |> Option.get
+            let base' = planModel ()
+            let r2 = runOfCells base' 0 4
+            let c0 = placeOf base'.Cube.ColTree base'.Cols 0
+            let a2 = fst (leaf base' r2 c0)
+            let m0 = base' |> put a2 0 "50" |> put a2 1 "=Actual+1" |> select a2 0
+            let range = { m0 with Shift = true } |> send [ Key "Down"; Key "Down"; Key "Right" ]
+            let a3, a4 = fst (leaf m0 (r2 + 1) c0), fst (leaf m0 (r2 + 2) c0)
+            let stepsBefore = (Planning.tape range.G).Length
+            let down = range |> send [ Key "Ctrl+D" ]
+            Expect.equal (Planning.source down.G a3 0, Planning.source down.G a4 0) ("50", "50") "the number goes down the first column"
+            Expect.equal (Planning.source down.G a3 1, Planning.source down.G a4 1) ("=Actual+1", "=Actual+1") "and the formula down the second"
+            Expect.equal (Planning.tape down.G).Length (stepsBefore + 1) "one step for all four"
+            // a lone cell takes what is above it
+            let lonely = down |> send [ GridState("pivot", { down.Main with Selected = Some(r2 + 3, c0); Anchor = None }) ]
+            let a5 = fst (leaf lonely (r2 + 3) c0)
+            let filled = lonely |> send [ Key "Ctrl+D" ]
+            Expect.equal (Planning.source filled.G a5 0) (Planning.source filled.G a4 0) "a lone cell takes the cell above it"
+            // right: the first column goes over the others
+            let sideways = { filled with Main = { filled.Main with Selected = Some(r2 + 1, c0 + 1); Anchor = Some(r2 + 1, c0) } }
+            let right = sideways |> send [ Key "Ctrl+R" ]
+            Expect.equal (Planning.source right.G a3 1) (Planning.source right.G a3 0) "the first column goes right over the second"
+        testCase "a range that holds no cell of the plan copies the numbers it shows, and a paste into it changes nothing" <| fun () ->
+            let m = planModel () |> send [ GridState("pivot", { Grid.start with Selected = Some(0, 0); Anchor = Some(1, 1) }) ]
+            Expect.equal (Model.Plan.inRange m) [] "the totals are no cells of the plan"
+            let text = (Model.clipboardText m).Value
+            Expect.isTrue (text.Contains "\t" && text.EndsWith "\r\n") "a block"
+            let after = m |> send [ Pasted "1\t2\r\n3\t4" ]
+            Expect.equal (Planning.count after.G) 0 "nothing was written"
         testCase "the clipboard: a copy is the selection, a cut takes it away, a paste goes in at the caret, and into a selected cell it is a step of the plan" <| fun () ->
             let m0 = planModel () |> select 3 5
             Expect.isSome (Model.clipboardText m0) "a cell that is selected copies what it holds"
