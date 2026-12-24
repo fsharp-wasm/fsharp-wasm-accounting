@@ -1263,4 +1263,55 @@ let keeping =
             Expect.equal fresh.Model.Space small "the workbench it started with is what it shows"
     ]
 
-let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; keeping; scene ]
+// ── the desktop host: the workbench as a program under .NET, over files ─────
+
+/// What a person does to write a plan cell into the book of Acme Ltd: open it from the tree, the Budget measure and every row by the palette, a click into the ledger, the keys to the first cell
+/// and down to a leaf, the text, Enter.  (The places are those of a window of 1280 by 800.)
+let private desktopWork =
+    String.concat "\n"
+        [ "size 1280 800"; "click 322 157"
+          "chord Ctrl+K"; "type measure budget"; "key Enter"; "chord Ctrl+K"; "type open every"; "key Enter"
+          "click 1000 420" ]
+    + String.concat "" [ for _ in 1 .. 12 -> "\nkey ArrowUp" ] + String.concat "" [ for _ in 1 .. 12 -> "\nkey ArrowLeft" ]
+    + String.concat "" [ for _ in 1 .. 3 -> "\nkey ArrowDown" ] + String.concat "" [ for _ in 1 .. 3 -> "\nkey ArrowRight" ]
+    + "\ntype 900\nkey Enter\nwait 1200"
+
+let desktop =
+    testList "The desktop host" [
+        testCase "a script is read step by step, and what is not a step is refused with its line" <| fun () ->
+            Expect.equal (Accounting.Desktop.Script.parse "# a comment\n\nsize 800 600\nclick 1.5 2\nkey space\nkey Enter\ntype Acme Ltd\nchord Ctrl+K\nwait 250\nshot a.png")
+                (Ok [ Accounting.Desktop.Size(800, 600); Accounting.Desktop.Click(1.5f, 2.0f); Accounting.Desktop.Key " "; Accounting.Desktop.Key "Enter"; Accounting.Desktop.Type "Acme Ltd"
+                      Accounting.Desktop.Chord "Ctrl+K"; Accounting.Desktop.Wait 250.0; Accounting.Desktop.Shot "a.png" ]) "every kind of step"
+            let why (t: string) = (match Accounting.Desktop.Script.parse t with Error e -> e | Ok _ -> "")
+            Expect.stringContains (why "size 1") "line 1" "a size without a height"
+            Expect.stringContains (why "key Enter\nfly away") "line 2: a step that is no fly" "an unknown step"
+        testCase "the workbench works through a script, keeps what was done in files, and a fresh session opens it again" <| fun () ->
+            let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "accounting-desktop-" + System.Guid.NewGuid().ToString("N"))
+            try
+                let fonts = FSharp.Graphics.Host.FontLocator.loadDefault ()
+                let painter = FSharp.Graphics.Host.Painter fonts
+                let session (script: string) =
+                    let clock = Accounting.Desktop.ManualClock()
+                    let s = Accounting.Desktop.Session(fonts, FSharp.Wasm.Store.Files.FileStore.create dir, small, { Read = (fun () -> ""); Write = ignore }, (fun () -> clock.Now))
+                    s.Open()
+                    (match Accounting.Desktop.Script.parse script with Ok steps -> Accounting.Desktop.Script.run s clock painter steps | Error e -> failwith e)
+                    s.Leave()
+                    s
+                let first = session desktopWork
+                let book (s: Accounting.Desktop.Session) = (Workbench.book s.App.Model s.App.Model.Active).Value.Ledger
+                Expect.equal first.App.Model.Active "p3" "the book of Acme Ltd is on show"
+                Expect.equal (Planning.count (book first).G, (book first).Logged) (1, 1) "one cell of the plan was written"
+                Expect.isTrue (first.Writes >= 2) "the arrangement and the plan were written"
+                let files = System.IO.Directory.GetFiles dir |> Array.map System.IO.Path.GetFileName |> Array.sort
+                Expect.equal files [| "plan%2Fp3.doc"; "workbench.doc" |] "one file for each document, a key that is no path made into a name"
+                let second = session "size 1280 800\nwait 300"
+                Expect.equal (second.App.Model.Active, second.App.Model.Books |> List.map (fun b -> b.Project)) ("p3", [ "p3" ]) "the same book is open and on show"
+                Expect.equal (Planning.count (book second).G, (book second).Logged) (1, 1) "with its plan"
+                Expect.equal second.Writes 0 "and opening it wrote nothing"
+                let struct (buf, len) = second.Frame()
+                let png = painter.Png(1280, 800, buf, len)
+                Expect.equal (png |> Array.take 8) [| 0x89uy; 0x50uy; 0x4Euy; 0x47uy; 0x0Duy; 0x0Auy; 0x1Auy; 0x0Auy |] "a frame can be seen as a PNG without a window"
+            finally (if System.IO.Directory.Exists dir then System.IO.Directory.Delete(dir, true))
+    ]
+
+let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene ]

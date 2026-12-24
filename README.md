@@ -90,8 +90,24 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 | `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Model` (pivots, folding, tabs, keys, editing), `View` (`page` is a ledger as a page of a window, `view` the single page), `App`, `Workspace` (the tree of projects as a value), `Workbench` (the shell, the explorer, the books) |
 | `src/Accounting.Browser`, `src/Accounting.Workbench.Browser` | the modules: the exports that `runtime/gfx.js` calls, and the counts and places the tests read |
 | `tests/Accounting.Tests` | the ledger, the model, the workspace, the workbench and the scene, under .NET |
+| `src/Accounting.Desktop` | the workbench in a native window, and without one for a script; what is kept goes to files |
 | `tests/e2e/grid.mjs`, `tests/e2e/workbench.mjs`, `tests/e2e/persist.mjs`, `tests/e2e/workbench-persist.mjs`, `tests/e2e/persist-surreal.mjs`, `tests/perf/grid.mjs` | the compiled modules in Chromium: what they do, what the grid costs |
 | `lib/*` | submodules: graphics (the scene graph, the canvas host), gui (the widgets: `Grid`, `Tabs`, `Tree`, `Shell`), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
+
+## On the desktop
+
+`src/Accounting.Desktop` is the workbench as a program under .NET (2026-12-24): a native window (`FSharp.Graphics.Host.Window` of fsharp-wasm-graphics: Silk.NET, GLFW and the Skia canvas, the keyboard and the mouse
+made into the events a browser's page gets, under the same names) around the same `Workbench`, and what a person did kept in a directory of files (`FSharp.Wasm.Store.Files`: the arrangement as `workbench.doc`, the plan of each
+book as `plan%2F<id>.doc`) by the same `Keep.WorkbenchKeeper` that the browser page uses.
+
+```bash
+dotnet run --project src/Accounting.Desktop -c Release -- --dir ~/accounting-data
+```
+
+Without a window (a machine without a display, a test): `--script FILE --shot OUT.png` runs a script of events (`click`, `key`, `type`, `chord`, `wait`; see `Script.fs`) and writes what is on the screen as a PNG; the same directory
+opened again shows the book and the plan that the script left (`tests/Accounting.Tests`, "The desktop host"). **The window itself has not been run in the container that this was written in**: Skia's GL initialisation crashes there
+(SIGSEGV in libSkiaSharp.so under Xvfb with Mesa 25, in the `DesktopRunner` of fsharp-wasm-graphics too), so the window's drawing, its mouse and its keyboard are what that library does and what its tests of key names check, not
+something seen. The universal shell with a web view (`fsharp-wasm-embedded`, which would run the compiled module and not this program) is not built.
 
 ## Not yet
 

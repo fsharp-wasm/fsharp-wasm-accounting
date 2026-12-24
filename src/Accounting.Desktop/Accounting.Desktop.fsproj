@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The accounting workbench as a program under .NET: a native window (FSharp.Graphics.Host.Window: Silk.NET and Skia) with the same application that the browser runs, and what it keeps in files
+       (FSharp.Wasm.Store.Files).  `dotnet run project option src/Accounting.Desktop`; without a window (a script of events and a screenshot, for tests and for a machine that has no display):
+       a script of events and a PNG: dotnet run with the arguments script and shot (see Program.fs).  .NET only; the browser's pages are src/Accounting.Browser and src/Accounting.Workbench.Browser. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <RootNamespace>Accounting.Desktop</RootNamespace>
+    <AssemblyName>Accounting.Desktop</AssemblyName>
+    <NuGetAudit>false</NuGetAudit>
+    <NoWarn>$(NoWarn);NU1900;NETSDK1188</NoWarn>
+    <FSHARP_WASM_CORE_DIR Condition="'$(FSHARP_WASM_CORE_DIR)' == ''">$(MSBuildThisFileDirectory)../../lib/fsharp-wasm-core</FSHARP_WASM_CORE_DIR>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Session.fs" />
+    <Compile Include="Script.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="2.88.8" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="2.88.8" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="2.88.8" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Accounting/Accounting.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Store.Files/FSharp.Wasm.Store.Files.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Host/FSharp.Graphics.Host.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Host.Window/FSharp.Graphics.Host.Window.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Render/FSharp.Graphics.Render.fsproj" />
+  </ItemGroup>
+</Project>
