@@ -1164,6 +1164,36 @@ let private showBudget (app: WorkbenchApp) (id: string) : unit =
     app.Dispatch(InBook(id, Fold true))
     app.Dispatch(InBook(id, SetMeasure 1))
 
+/// The workbench of a person, kept through `store` and taken again by a fresh one: the tree, the books that are open and the plan of each.  Run over memory and over a directory of files.
+let private workbenchRoundTrip (store: FSharp.Wasm.Store.Store) : unit =
+        let app1 = newApp ()
+        let keep1 = Keep.WorkbenchKeeper(store, app1)
+        keep1.Open()
+        app1.Dispatch(Pick "p3"); app1.Dispatch(Pick "p4")
+        showBudget app1 "p3"; showBudget app1 "p4"
+        writeIn app1 "p3" 0 0 "111"
+        writeIn app1 "p4" 1 1 "=Actual*3"
+        app1.Dispatch(AddProject)
+        app1.Dispatch(NameText "Zeta"); app1.Dispatch(CommitRename)
+        settle keep1.Frame
+        let zeta = app1.Model.Space.Entries |> List.find (fun e -> e.Name = "Zeta")
+        app1.Dispatch(CloseBook "p4")
+        settle keep1.Frame
+        let keys = storeAnswer (store.Keys "") |> Result.map Set.ofList
+        Expect.equal keys (Ok(set [ "workbench"; "plan/p3"; "plan/p4" ])) "the arrangement, and a plan for each book that was written to (the new project's plan is empty and is not written)"
+        let app2 = newApp ()
+        let keep2 = Keep.WorkbenchKeeper(store, app2)
+        keep2.Open()
+        settle keep2.Frame
+        Expect.equal app2.Model.Space app1.Model.Space "the tree, with the new project and its name"
+        Expect.equal (app2.Model.Books |> List.map (fun b -> b.Project)) (app1.Model.Books |> List.map (fun b -> b.Project)) "the same books open, in the same order"
+        Expect.equal (app2.Model.Active, app2.Model.Selected) (app1.Model.Active, app1.Model.Selected) "the same one on show and selected"
+        Expect.equal (Planning.source (ledgerOf app2 "p3").G 0 0) "111" "the plan of the book that is open"
+        Expect.equal keep2.Writes 0 "taking it all up is no change: nothing is written"
+        app2.Dispatch(Pick "p4")
+        settle keep2.Frame
+        Expect.equal (Planning.source (ledgerOf app2 "p4").G 1 1) "=Actual*3" "the plan of a book that was closed comes back when it is opened again"
+
 let keeping =
     testList "What the hosts keep" [
         testCase "an arrangement is written and read back; a text that would make the workbench inconsistent is refused with the reason" <| fun () ->
@@ -1205,34 +1235,11 @@ let keeping =
             Expect.stringContains app3.Model.Notice "kept as plan.refused" "told in the status line"
             Expect.isTrue (storeAnswer (store.Load "plan.refused") |> (fun r -> match r with Ok(Some t) -> t.Contains "9" | _ -> false)) "and kept"
         testCase "the workbench is kept: the tree, the books that are open and the plan of each, taken again by a fresh workbench" <| fun () ->
-            let store = FSharp.Wasm.Store.Store.memory ()
-            let app1 = newApp ()
-            let keep1 = Keep.WorkbenchKeeper(store, app1)
-            keep1.Open()
-            app1.Dispatch(Pick "p3"); app1.Dispatch(Pick "p4")
-            showBudget app1 "p3"; showBudget app1 "p4"
-            writeIn app1 "p3" 0 0 "111"
-            writeIn app1 "p4" 1 1 "=Actual*3"
-            app1.Dispatch(AddProject)
-            app1.Dispatch(NameText "Zeta"); app1.Dispatch(CommitRename)
-            settle keep1.Frame
-            let zeta = app1.Model.Space.Entries |> List.find (fun e -> e.Name = "Zeta")
-            app1.Dispatch(CloseBook "p4")
-            settle keep1.Frame
-            let keys = storeAnswer (store.Keys "") |> Result.map Set.ofList
-            Expect.equal keys (Ok(set [ "workbench"; "plan/p3"; "plan/p4" ])) "the arrangement, and a plan for each book that was written to (the new project's plan is empty and is not written)"
-            let app2 = newApp ()
-            let keep2 = Keep.WorkbenchKeeper(store, app2)
-            keep2.Open()
-            settle keep2.Frame
-            Expect.equal app2.Model.Space app1.Model.Space "the tree, with the new project and its name"
-            Expect.equal (app2.Model.Books |> List.map (fun b -> b.Project)) (app1.Model.Books |> List.map (fun b -> b.Project)) "the same books open, in the same order"
-            Expect.equal (app2.Model.Active, app2.Model.Selected) (app1.Model.Active, app1.Model.Selected) "the same one on show and selected"
-            Expect.equal (Planning.source (ledgerOf app2 "p3").G 0 0) "111" "the plan of the book that is open"
-            Expect.equal keep2.Writes 0 "taking it all up is no change: nothing is written"
-            app2.Dispatch(Pick "p4")
-            settle keep2.Frame
-            Expect.equal (Planning.source (ledgerOf app2 "p4").G 1 1) "=Actual*3" "the plan of a book that was closed comes back when it is opened again"
+            workbenchRoundTrip (FSharp.Wasm.Store.Store.memory ())
+        testCase "the same through a directory of files: what a desktop keeps" <| fun () ->
+            let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "accounting-wb-" + System.Guid.NewGuid().ToString("N"))
+            try workbenchRoundTrip (FSharp.Wasm.Store.Store.prefixed "workbench/" (FSharp.Wasm.Store.Files.FileStore.create dir))
+            finally (if System.IO.Directory.Exists dir then System.IO.Directory.Delete(dir, true))
         testCase "a project that is deleted takes its saved plan with it, and a saved workbench that cannot be opened is told, kept and not written over" <| fun () ->
             let store = FSharp.Wasm.Store.Store.memory ()
             let app = newApp ()
