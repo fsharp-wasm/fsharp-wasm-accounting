@@ -90,6 +90,8 @@ jobs:
         run: node tests/e2e/grid.mjs
       - name: The workbench in Chromium
         run: node tests/e2e/workbench.mjs
+      - name: The saved plan in Chromium
+        run: node tests/e2e/persist.mjs
 
       - uses: actions/upload-artifact@v7
         with:
