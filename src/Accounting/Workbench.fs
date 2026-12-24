@@ -42,6 +42,8 @@ type Workbench =
       /// a compact window shows the tree or the book, never both
       Browsing: bool
       Window: Vec2
+      /// something for the status bar that is no part of a ledger (the saved workbench could not be opened)
+      Notice: string
       /// the size of the page of a ledger: what is left of the window beside the tree and under the strip of the books
       BookSize: Vec2
       Shift: bool }
@@ -84,6 +86,10 @@ type WbMsg =
     /// a key that the toolkit did not take, and whether the focus is in the explorer (the tree, its tools, the name that is typed)
     | WbKey of string * bool
     | WbText of string * bool
+    /// the text that was saved for this workbench (the host loaded it): its tree and its open books take the place of the ones that it started with
+    | WbRestore of string
+    /// something for the status bar that the host knows (the workbench could not be saved)
+    | WbNotify of string
 
 module Workbench =
 
@@ -133,10 +139,15 @@ module Workbench =
           Drawer = false
           Browsing = true
           Window = Vec2.create 1280.0f 800.0f
+          Notice = ""
           BookSize = bookSize Theme.dark (Vec2.create 1280.0f 800.0f)
           Shift = false }
 
     let isOpen (wb: Workbench) (id: string) : bool = List.contains id wb.Opened
+
+    /// What is kept of the workbench besides the plans of its books (see `Arrangement`).
+    let arrangement (wb: Workbench) : Arrangement =
+        { Space = wb.Space; Opened = wb.Opened; Books = wb.Books |> List.map (fun b -> b.Project); Active = wb.Active; Selected = wb.Selected }
 
     let book (wb: Workbench) (id: string) : Book option = wb.Books |> List.tryFind (fun b -> b.Project = id)
 
@@ -189,6 +200,18 @@ module Workbench =
         else
             let ledger = update1 clock (fst (Model.initWith e.Lines e.Seed clock)) (Resize wb.BookSize)
             { wb with Books = wb.Books @ [ { Project = e.Id; Ledger = ledger } ] }
+
+    /// A saved workbench taken up: the tree, the groups that are open, the books (made as they are when a project is opened, so that their plans can come after) and the one on show.  A workbench
+    /// that has a book open or a name being typed is refused: what a person did while the saved text was on its way is not thrown away, and the text is kept by the host.
+    let private restore (clock: unit -> float) (wb: Workbench) (text: string) : Workbench =
+        if not wb.Books.IsEmpty || wb.Renaming.IsSome then { wb with Notice = "The saved workbench was not opened: something had been done already." }
+        else
+            match Arrangement.decode text with
+            | Error e -> { wb with Notice = "The saved workbench could not be read: " + e + "." }
+            | Ok l ->
+                let space = { wb with Space = l.Space; Opened = l.Opened; Selected = l.Selected; Notice = "" }
+                let opened = l.Books |> List.fold (fun w id -> match Workspace.find l.Space id with Some e -> openBook clock w e | None -> w) space
+                { opened with Active = l.Active; Browsing = l.Active = "" }
 
     /// What is typed into a name is applied when another thing is asked for.
     let private commitRename (wb: Workbench) : Workbench =
@@ -309,6 +332,8 @@ module Workbench =
             else
                 let resized = if same size wb.BookSize then wb else { wb with Books = wb.Books |> List.map (fun b -> { b with Ledger = update1 clock b.Ledger (Resize size) }) }
                 { resized with Window = window; BookSize = size }
+        | WbRestore text -> restore clock wb text
+        | WbNotify text -> { wb with Notice = text }
         | Pick id -> pick clock wb id
         | Flip id -> { wb with Opened = (if isOpen wb id then wb.Opened |> List.filter (fun g -> g <> id) else id :: wb.Opened) }
         | Show id -> (match book wb id with Some _ -> reveal { (commitRename wb) with Active = id; Selected = id } id | None -> wb)
@@ -547,7 +572,7 @@ module Workbench =
             DrawerOpen = wb.Drawer
             OnDrawer = (fun o -> ui.Send(Drawer o))
             Left = [ { Text = (match selected wb with Some e -> Workspace.path wb.Space e.Id | None -> "nothing selected"); Tone = Shell.Neutral } ]
-            Right = [ { Text = said; Tone = Shell.Neutral } ] }
+            Right = (if wb.Notice = "" then [] else [ { Text = wb.Notice; Tone = Shell.Alert } ]) @ [ { Text = said; Tone = Shell.Neutral } ] }
 
     /// The whole window.  `ui.State` is the one state of everything on the canvas, the ledgers' included.
     let view (ui: Ui<WbMsg>) (wb: Workbench) (window: Vec2) : Scene =

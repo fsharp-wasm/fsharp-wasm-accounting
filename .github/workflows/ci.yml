@@ -7,7 +7,7 @@ on:
 
 env:
   # the compiler the module is built with (a fsharp-wasm revision; replace by a release binary when there is one)
-  COMPILER_REF: 47421ebb57bb35849960a6448099d7733ec533af
+  COMPILER_REF: 18cafd4d1d0a0e4ec9bb7a0aa6516b9f97a0deb0
 
 jobs:
   # The application under .NET: it builds, and its suites pass.
@@ -92,6 +92,12 @@ jobs:
         run: node tests/e2e/workbench.mjs
       - name: The saved plan in Chromium
         run: node tests/e2e/persist.mjs
+      - name: The saved workbench in Chromium
+        run: node tests/e2e/workbench-persist.mjs
+      - name: The pages against SurrealDB (the embedded engine of its Node package) in Chromium
+        run: |
+          npm install --prefix lib/fsharp-wasm-core/tools/surreal --no-audit --no-fund
+          node tests/e2e/persist-surreal.mjs
 
       - uses: actions/upload-artifact@v7
         with:
