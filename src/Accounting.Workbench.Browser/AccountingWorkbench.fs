@@ -23,6 +23,12 @@ type Page() =
     let host = CanvasHost text
     let app = Workbench.start text Workspace.demo Gfx.now
     let mutable seen = -1
+    // the tree, the open books and the plan of each are kept in the store that the address asks for (the browser's storage unless it says another): see `Keep.WorkbenchKeeper`
+    let keep = Keep.WorkbenchKeeper(Browser.Stores.ofLocation "accounting-workbench/", app)
+
+    member _.Open() = keep.Open()
+    member _.Leave() = keep.Leave()
+    member _.Writes = keep.Writes
 
     member _.App = app
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
@@ -38,6 +44,7 @@ type Page() =
         | Chord.Paste -> Browser.Clipboard.readText (fun t -> app.Dispatch(WbPaste t)) ignore
         | Chord.Press k -> this.Input(KeyDown k) |> ignore
     member _.Frame(nowMs: float) =
+        keep.Frame nowMs
         // the workbench changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
         if app.Version <> seen then
             seen <- app.Version
@@ -68,7 +75,13 @@ type Page() =
 let private page = Page()
 
 [<CompiledName("start")>]
-let start () : unit = Gfx.init "gfx"
+let start () : unit =
+    Gfx.init "gfx"
+    page.Open()
+
+/// The page is hidden or closed: what the autosave still waits to write is written at once.
+[<CompiledName("onLeave")>]
+let onLeave () : unit = page.Leave()
 
 [<CompiledName("onResize")>]
 let onResize (w: float) (h: float) (ratio: float) : unit = page.Resize(float32 w, float32 h, float32 ratio)
@@ -173,6 +186,28 @@ let activeMeasure () : int =
     match Workbench.book wb wb.Active with
     | Some b -> b.Ledger.Measure
     | None -> -1
+
+/// How many times the workbench was written to its store, how many cells of the plan of the book on show hold something (-1: none), how many steps its log holds, and whether the status
+/// bar says something that is no part of a ledger.
+[<CompiledName("keepWrites")>]
+let keepWrites () : int = page.Writes
+
+[<CompiledName("activePlanCells")>]
+let activePlanCells () : int =
+    let wb = page.App.Model
+    match Workbench.book wb wb.Active with
+    | Some b -> Planning.count b.Ledger.G
+    | None -> -1
+
+[<CompiledName("activeLogged")>]
+let activeLogged () : int =
+    let wb = page.App.Model
+    match Workbench.book wb wb.Active with
+    | Some b -> b.Ledger.Logged
+    | None -> -1
+
+[<CompiledName("notice")>]
+let notice () : int = page.App.Model.Notice.Length
 
 [<CompiledName("deleting")>]
 let deleting () : bool = page.App.Model.Deleting <> ""

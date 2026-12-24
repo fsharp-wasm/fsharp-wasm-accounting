@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="../Accounting/Accounting.fsproj" />
     <ProjectReference Include="../../lib/runtime/src/FSharpWasmRuntime.fsproj" />
+    <ProjectReference Include="../../lib/runtime/src/Store/FSharpWasmRuntime.Store.fsproj" />
     <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Canvas/FSharp.Graphics.Canvas.fsproj" />
   </ItemGroup>
 </Project>

@@ -1137,4 +1137,123 @@ let persistence =
             finally (if System.IO.Directory.Exists dir then System.IO.Directory.Delete(dir, true))
     ]
 
-let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; scene ]
+// ── what the hosts keep: the page and the workbench over a store ───────────
+
+let private storeAnswer (run: (Result<'a, string> -> unit) -> unit) : Result<'a, string> =
+    let box : Result<'a, string> option ref = ref None
+    run (fun r -> box.Value <- Some r)
+    match box.Value with Some r -> r | None -> Error "no answer"
+
+/// A moment later, `n` times: the keepers are told the time on every frame.
+let private later = ref 0.0
+let private settle (frame: float -> unit) : unit =
+    for _ in 1 .. 4 do
+        later.Value <- later.Value + 500.0
+        frame later.Value
+
+let private ledgerOf (app: WorkbenchApp) (id: string) : Model = (Workbench.book app.Model id).Value.Ledger
+
+/// Write into a cell of the Budget table of a book, as a person does: the book shows every leaf of the Budget measure, the cell is selected, the text typed and kept.
+let private writeIn (app: WorkbenchApp) (id: string) (account: int) (period: int) (text: string) : unit =
+    let m = ledgerOf app id
+    app.Dispatch(InBook(id, GridState("pivot", { m.Main with Selected = Some(placeOf m.Cube.RowTree m.Rows account, placeOf m.Cube.ColTree m.Cols period); Anchor = None })))
+    app.Dispatch(InBook(id, BeginEdit(Some text)))
+    app.Dispatch(InBook(id, CommitEdit))
+
+let private showBudget (app: WorkbenchApp) (id: string) : unit =
+    app.Dispatch(InBook(id, Fold true))
+    app.Dispatch(InBook(id, SetMeasure 1))
+
+let keeping =
+    testList "What the hosts keep" [
+        testCase "an arrangement is written and read back; a text that would make the workbench inconsistent is refused with the reason" <| fun () ->
+            let a = { Space = small; Opened = [ "g1" ]; Books = [ "p3"; "p4" ]; Active = "p4"; Selected = "p3" }
+            Expect.equal (Arrangement.decode (Arrangement.encode a)) (Ok a) "round trip"
+            let why (r: Result<Arrangement, string>) = (match r with Error e -> e | Ok _ -> "")
+            let with' (entries: Entry list) = Arrangement.encode { a with Space = { small with Entries = entries } }
+            let e0 = small.Entries.Head
+            Expect.stringContains (why (Arrangement.decode (with' (e0 :: e0 :: small.Entries.Tail)))) "used twice" "a repeated id"
+            Expect.stringContains (why (Arrangement.decode (with' ({ e0 with Parent = "nowhere" } :: small.Entries.Tail)))) "not there" "a parent that is not there"
+            Expect.stringContains (why (Arrangement.decode (with' ({ e0 with Parent = e0.Id } :: small.Entries.Tail)))) "circle" "a group in itself"
+            Expect.stringContains (why (Arrangement.decode (with' ({ small.Entries.[1] with Lines = 900000000 } :: e0 :: small.Entries.Tail.Tail)))) "lines" "a ledger of nine hundred million lines"
+            Expect.stringContains (why (Arrangement.decode (FSharp.Wasm.Store.Envelope.wrap "accounting.plan" 1 FSharp.Wasm.Data.JNull))) "not a accounting.workbench" "another kind of document"
+            let loose = Arrangement.decode (Arrangement.encode { a with Books = [ "p3"; "g1"; "nope" ]; Active = "p4"; Selected = "gone"; Opened = [ "p3"; "g1" ] })
+            Expect.equal (loose |> Result.map (fun l -> l.Books, l.Active, l.Selected, l.Opened)) (Ok([ "p3" ], "", "", [ "g1" ])) "what is not there is let go: books of non-projects, an active book that is not open, a selection, a group that is none"
+            let high = Arrangement.decode (Arrangement.encode { a with Space = { small with Next = 1 } })
+            Expect.isTrue (match high with Ok l -> l.Space.Next > 6 | Error _ -> false) "the next id is past every id that is used"
+        testCase "the plan of the page is kept through a store: written while it changes, taken again by a fresh page, and a refused text is kept" <| fun () ->
+            let store = FSharp.Wasm.Store.Store.memory ()
+            let app1 = App.create TextEngine.approximate 5000 clock
+            let keep1 = Keep.plan store "plan" app1
+            keep1.Open()
+            app1.Dispatch(Fold true); app1.Dispatch(SetMeasure 1)
+            let m = app1.Model
+            app1.Dispatch(GridState("pivot", { m.Main with Selected = Some(placeOf m.Cube.RowTree m.Rows 0, placeOf m.Cube.ColTree m.Cols 0); Anchor = None }))
+            app1.Dispatch(BeginEdit(Some "321")); app1.Dispatch(CommitEdit)
+            settle keep1.Frame
+            Expect.equal keep1.Writes 1 "written once"
+            let app2 = App.create TextEngine.approximate 5000 clock
+            let keep2 = Keep.plan store "plan" app2
+            keep2.Open()
+            Expect.equal (Planning.source app2.Model.G 0 0) "321" "the cell is back"
+            Expect.equal app2.Model.Logged 1 "and the log"
+            settle keep2.Frame
+            Expect.equal keep2.Writes 0 "opening is no change"
+            storeAnswer (store.Save "plan" "{\"kind\":\"accounting.plan\",\"version\":9,\"body\":{}}") |> ignore
+            let app3 = App.create TextEngine.approximate 5000 clock
+            (Keep.plan store "plan" app3).Open()
+            Expect.stringContains app3.Model.Notice "kept as plan.refused" "told in the status line"
+            Expect.isTrue (storeAnswer (store.Load "plan.refused") |> (fun r -> match r with Ok(Some t) -> t.Contains "9" | _ -> false)) "and kept"
+        testCase "the workbench is kept: the tree, the books that are open and the plan of each, taken again by a fresh workbench" <| fun () ->
+            let store = FSharp.Wasm.Store.Store.memory ()
+            let app1 = newApp ()
+            let keep1 = Keep.WorkbenchKeeper(store, app1)
+            keep1.Open()
+            app1.Dispatch(Pick "p3"); app1.Dispatch(Pick "p4")
+            showBudget app1 "p3"; showBudget app1 "p4"
+            writeIn app1 "p3" 0 0 "111"
+            writeIn app1 "p4" 1 1 "=Actual*3"
+            app1.Dispatch(AddProject)
+            app1.Dispatch(NameText "Zeta"); app1.Dispatch(CommitRename)
+            settle keep1.Frame
+            let zeta = app1.Model.Space.Entries |> List.find (fun e -> e.Name = "Zeta")
+            app1.Dispatch(CloseBook "p4")
+            settle keep1.Frame
+            let keys = storeAnswer (store.Keys "") |> Result.map Set.ofList
+            Expect.equal keys (Ok(set [ "workbench"; "plan/p3"; "plan/p4" ])) "the arrangement, and a plan for each book that was written to (the new project's plan is empty and is not written)"
+            let app2 = newApp ()
+            let keep2 = Keep.WorkbenchKeeper(store, app2)
+            keep2.Open()
+            settle keep2.Frame
+            Expect.equal app2.Model.Space app1.Model.Space "the tree, with the new project and its name"
+            Expect.equal (app2.Model.Books |> List.map (fun b -> b.Project)) (app1.Model.Books |> List.map (fun b -> b.Project)) "the same books open, in the same order"
+            Expect.equal (app2.Model.Active, app2.Model.Selected) (app1.Model.Active, app1.Model.Selected) "the same one on show and selected"
+            Expect.equal (Planning.source (ledgerOf app2 "p3").G 0 0) "111" "the plan of the book that is open"
+            Expect.equal keep2.Writes 0 "taking it all up is no change: nothing is written"
+            app2.Dispatch(Pick "p4")
+            settle keep2.Frame
+            Expect.equal (Planning.source (ledgerOf app2 "p4").G 1 1) "=Actual*3" "the plan of a book that was closed comes back when it is opened again"
+        testCase "a project that is deleted takes its saved plan with it, and a saved workbench that cannot be opened is told, kept and not written over" <| fun () ->
+            let store = FSharp.Wasm.Store.Store.memory ()
+            let app = newApp ()
+            let keep = Keep.WorkbenchKeeper(store, app)
+            keep.Open()
+            app.Dispatch(Pick "p3")
+            showBudget app "p3"
+            writeIn app "p3" 0 0 "5"
+            settle keep.Frame
+            Expect.isTrue (match storeAnswer (store.Load "plan/p3") with Ok(Some _) -> true | _ -> false) "the plan is saved"
+            app.Dispatch(Pick "p3")
+            app.Dispatch(AskDelete); app.Dispatch(ConfirmDelete)
+            settle keep.Frame
+            Expect.equal (storeAnswer (store.Load "plan/p3")) (Ok None) "and gone with the project"
+            Expect.isFalse (app.Model.Space.Entries |> List.exists (fun e -> e.Id = "p3")) "the project is out of the tree"
+            storeAnswer (store.Save "workbench" "{\"kind\":\"accounting.workbench\",\"version\":1,\"body\":{\"entries\":[{\"id\":\"a\",\"kind\":\"group\",\"parent\":\"a\"}]}}") |> ignore
+            let fresh = newApp ()
+            Keep.WorkbenchKeeper(store, fresh).Open()
+            Expect.stringContains fresh.Model.Notice "circle" "told, with the reason"
+            Expect.stringContains fresh.Model.Notice "workbench.refused" "and where the text is"
+            Expect.equal fresh.Model.Space small "the workbench it started with is what it shows"
+    ]
+
+let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; keeping; scene ]

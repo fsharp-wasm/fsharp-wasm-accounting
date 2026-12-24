@@ -90,7 +90,7 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 | `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Model` (pivots, folding, tabs, keys, editing), `View` (`page` is a ledger as a page of a window, `view` the single page), `App`, `Workspace` (the tree of projects as a value), `Workbench` (the shell, the explorer, the books) |
 | `src/Accounting.Browser`, `src/Accounting.Workbench.Browser` | the modules: the exports that `runtime/gfx.js` calls, and the counts and places the tests read |
 | `tests/Accounting.Tests` | the ledger, the model, the workspace, the workbench and the scene, under .NET |
-| `tests/e2e/grid.mjs`, `tests/e2e/workbench.mjs`, `tests/e2e/persist.mjs`, `tests/perf/grid.mjs` | the compiled modules in Chromium: what they do, what the grid costs |
+| `tests/e2e/grid.mjs`, `tests/e2e/workbench.mjs`, `tests/e2e/persist.mjs`, `tests/e2e/workbench-persist.mjs`, `tests/e2e/persist-surreal.mjs`, `tests/perf/grid.mjs` | the compiled modules in Chromium: what they do, what the grid costs |
 | `lib/*` | submodules: graphics (the scene graph, the canvas host), gui (the widgets: `Grid`, `Tabs`, `Tree`, `Shell`), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
 
 ## Not yet
@@ -100,9 +100,13 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 - The page of a ledger is laid out for a desktop: on a phone the pivot and measure buttons run past the width of the window and are clipped, as they are on the single page. The tree and the way between tree and book are made for it.
 - The arrow keys walk the tree beyond the part that is on show without scrolling to the row.
 - Only the Budget measure of accounts by periods is written; a plan by cost centre (the cells are per account and month) is not there.
-- The plan of the single page is kept in the browser's `localStorage` (2026-12-24: `FSharp.Wasm.Store`): the steps are saved a moment after the last one and when the page is hidden, and a reload takes them again, the undo included.
-  It is one plan for the page, under one key; the workbench (several books) does not keep its plan yet, and the plan lives only in that browser: there is no sign-in and no server. The same `Store` is a directory of files under
-  .NET (`FSharp.Wasm.Store.Files`) and SurrealDB over HTTP (`Surreal.store`); the page has not been wired to either, and SurrealDB is checked against the embedded engine of its Node package (`lib/fsharp-wasm-core/tools/surreal`), not a server.
+- What a person did is kept (2026-12-24, `FSharp.Wasm.Store`): the plan of the single page as the log of its steps, and of the workbench its tree and its names, the books that are open and the one on show, and the plan of
+  each book as a document of its own (`plan/<id>`; a book that is closed keeps its plan and gets it back when it is opened again, a project that is deleted takes it with it). It is written a moment after the last change and
+  when the page is hidden, and a reload takes it again, the undo included. **Where** is chosen by the address of the page: the browser's `localStorage` (the default), `?store=indexeddb`, or `?store=surreal&surreal=http://host:8000&ns=…&db=…`
+  with a bearer token in `token` (a token in an address is for a development server). `tests/e2e/persist-surreal.mjs` runs both pages against SurrealDB in a real browser: the documents are in the database and not in the browser's
+  storage, a wrong token is told and nothing is written over what could not be read. The same `Keep` (the hosts' part, in `src/Accounting/Keep.fs`) runs under .NET over a directory of files (`FSharp.Wasm.Store.Files`; tested), and
+  the desktop shell that would host it (`fsharp-wasm-embedded`) is not built. There is no sign-in and no server of ours: SurrealDB is checked against the embedded engine of its Node package, not a server over the network, and
+  not with an account that may only read and write; two tabs of one browser write the same keys and the last write wins.
 - The plan is one mutable graph that the models of a run share (an earlier model sees the later steps): the loop only moves forward, and the tape and the undo are what go back.
 - The totals of a group can be a sum, an average, the first or the last of its leaves; a minimum and a maximum are not there.
 - A screen reader is told the one cell that is selected (the grid's value), not the cells: a table of a million rows cannot be in the accessibility tree. The overlay for tables belongs to the accessibility layer of the platform, which is not finished.
@@ -113,7 +117,7 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 Welcome. [CONTRIBUTING](https://github.com/fsharp-wasm/.github/blob/develop/CONTRIBUTING.md) is the organisation's guide and [AGENTS.md](AGENTS.md) says how the platform is worked on (the compiler comes first: a fault found here
 is fixed in the compiler, not worked around here).
 
-- **Run the tests:** `bash build/test.sh` (under .NET); `node tests/e2e/grid.mjs`, `node tests/e2e/workbench.mjs` and `node tests/e2e/persist.mjs` for the compiled modules in Chromium.
+- **Run the tests:** `bash build/test.sh` (under .NET); `node tests/e2e/grid.mjs`, `workbench.mjs`, `persist.mjs`, `workbench-persist.mjs` and `persist-surreal.mjs` for the compiled modules in Chromium.
 - **A good first contribution:** A measure or a formula over the ledger, with a test against a hand-computed answer. Issues labelled [`good first issue`](https://github.com/fsharp-wasm/fsharp-wasm-accounting/labels/good%20first%20issue) are the places to start.
 - **A change** goes to `develop` as a pull request, with a test that fails without it. Open an issue first for anything larger than a fix.
 

@@ -14,10 +14,12 @@
     <Compile Include="Workspace.fs" />
     <Compile Include="Planning.fs" />
     <Compile Include="PlanLog.fs" />
+    <Compile Include="Arrangement.fs" />
     <Compile Include="Model.fs" />
     <Compile Include="View.fs" />
     <Compile Include="App.fs" />
     <Compile Include="Workbench.fs" />
+    <Compile Include="Keep.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Data/FSharp.Wasm.Data.fsproj" />
