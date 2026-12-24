@@ -118,6 +118,7 @@ module View =
         + Format.count (int64 m.Cube.RowTree.Leaves) + " × " + Format.count (int64 m.Cube.ColTree.Leaves) + " leaves  ·  "
         + Format.count (int64 m.Rows.Length) + " × " + Format.count (int64 m.Cols.Length) + " shown"
         + (if Planning.count m.G = 0 then "" else "  ·  plan: " + Format.count (int64 (Planning.count m.G)) + (if Planning.count m.G = 1 then " cell, " else " cells, ") + Format.count (int64 m.Steps) + (if m.Steps = 1 then " step" else " steps"))
+        + (if m.Notice = "" then "" else "  ·  " + m.Notice)
         + (match m.LastRecalc with
            | Some r ->
                "  ·  " + r.Cell + ": " + Format.count (int64 r.Changed) + (if r.Changed = 1 then " cell changed" else " cells changed")

@@ -7,7 +7,7 @@ on:
 
 env:
   # the compiler the module is built with (a fsharp-wasm revision; replace by a release binary when there is one)
-  COMPILER_REF: 8b672f306f8f6c6cb9df0d532a928e0bd22c3336
+  COMPILER_REF: 47421ebb57bb35849960a6448099d7733ec533af
 
 jobs:
   # The application under .NET: it builds, and its suites pass.
@@ -90,6 +90,8 @@ jobs:
         run: node tests/e2e/grid.mjs
       - name: The workbench in Chromium
         run: node tests/e2e/workbench.mjs
+      - name: The saved plan in Chromium
+        run: node tests/e2e/persist.mjs
 
       - uses: actions/upload-artifact@v7
         with:

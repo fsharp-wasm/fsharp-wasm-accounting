@@ -1052,4 +1052,89 @@ let workbench =
             Expect.isTrue ((rect "wb/tools/project").W >= 44.0f && (rect "wb/tools/project").H >= 44.0f) "a tool"
     ]
 
-let suites = [ ledger; workspace; workbench; model; plan; correcting; scene ]
+// ── the saved plan ──────────────────────────────────────────────
+
+let private sources (m: Model) (cells: (int * int) list) : string list = [ for (a, p) in cells -> Planning.source m.G a p ]
+
+let persistence =
+    testList "The saved plan" [
+        testCase "the steps are written and read back, amounts to the last digit, texts with every kind of character" <| fun () ->
+            let ops =
+                [ WriteCells("x = \"1\"\n", [ (0, 1, "=Actual*1.1"); (2, 3, "ü€😀 \\ \"q\""); (4, 5, "") ])
+                  CorrectLine("INV-100003 Actual = 0.07", 3, 0.07)
+                  CorrectLine("big", 9, 123456789.12)
+                  UncorrectLine("back", 3); UndoStep; RedoStep ]
+            Expect.equal (PlanLog.decode (PlanLog.encode ops)) (Ok ops) "round trip"
+            Expect.equal (PlanLog.decode (PlanLog.encode [])) (Ok []) "no step"
+        testCase "a text that is no plan, another kind of document, a newer version, a step that is none and a cell that is not one are refused with a reason" <| fun () ->
+            let why r = (match r with Error e -> e | Ok _ -> "")
+            Expect.stringContains (why (PlanLog.decode "garbage")) "not JSON" "garbage"
+            Expect.stringContains (why (PlanLog.decode (FSharp.Wasm.Store.Envelope.wrap "saas.workspace" 1 FSharp.Wasm.Data.JNull))) "not a accounting.plan" "kind"
+            Expect.stringContains (why (PlanLog.decode (FSharp.Wasm.Store.Envelope.wrap "accounting.plan" 9 FSharp.Wasm.Data.JNull))) "version 9" "version"
+            let steps (j: string) = FSharp.Wasm.Store.Envelope.wrap "accounting.plan" 1 (FSharp.Wasm.Data.Json.parse ("{\"steps\":" + j + "}") |> Result.defaultValue FSharp.Wasm.Data.JNull)
+            Expect.stringContains (why (PlanLog.decode (steps "[{\"op\":\"burn\"}]"))) "step 1: a step that is no burn" "an op"
+            Expect.stringContains (why (PlanLog.decode (steps "[{\"op\":\"undo\"},{\"op\":\"write\",\"cells\":[[1,2]]}]"))) "step 2: a cell is" "a cell"
+        testCase "every step is logged as it is taken, the newest first; a step that the graph did not take is not logged" <| fun () ->
+            let m0 = planModel ()
+            Expect.equal m0.Log [] "none at first"
+            let m = m0 |> put 0 0 "900" |> put 1 1 "=Actual*2" |> send [ Key "Undo"; Key "Redo" ]
+            Expect.equal (m.Log |> List.length) 4 "two writes, an undo, a redo"
+            Expect.equal (m.Log |> List.rev |> List.map (fun op -> match op with WriteCells _ -> "write" | UndoStep -> "undo" | RedoStep -> "redo" | _ -> "?")) [ "write"; "write"; "undo"; "redo" ] "in order"
+            Expect.equal m.Steps (Planning.tape m.G).Length "the stamp of the autosave is the length of the tape"
+            let same = m |> put 0 0 "900"
+            Expect.equal same.Log.Length 4 "the cell holds it already: no step, nothing logged"
+        testCase "a saved plan opened on a fresh plan gives the same cells, totals, tape and undo; a block, a range and a correction included" <| fun () ->
+            let m0 = planModel ()
+            let r = runOfCells m0 0 2
+            let c = placeOf m0.Cube.ColTree m0.Cols 0
+            let a1, a2 = fst (Model.Plan.leafAt m0 r c |> Option.get), fst (Model.Plan.leafAt m0 (r + 1) c |> Option.get)
+            let worked =
+                m0 |> put a1 0 "100" |> put a2 0 "=Actual+5"
+                   |> send [ Pasted "7" ]                                   // one value over the cell that is selected
+                   |> correctTo 3 "4321.5"
+                   |> send [ Key "Undo" ]                                    // the correction is taken back
+                   |> put a1 1 "=A1*2"
+            let text = PlanLog.encode (List.rev worked.Log)
+            let fresh = planModel ()
+            let restored = fresh |> send [ Restore text ]
+            Expect.equal restored.Notice "" "nothing to tell"
+            Expect.equal (sources restored [ (a1, 0); (a2, 0); (a1, 1) ]) (sources worked [ (a1, 0); (a2, 0); (a1, 1) ]) "the cells"
+            Expect.equal (Cube.value restored.Cube 1 0 0, Cube.value restored.Cube 0 0 0) (Cube.value worked.Cube 1 0 0, Cube.value worked.Cube 0 0 0) "the totals, of the budget and of what was booked"
+            Expect.equal (restored.Steps, restored.Log.Length) (worked.Steps, worked.Log.Length) "the same tape and the same log"
+            Expect.equal (Planning.tape restored.G |> Array.map (fun e -> e.Label)) (Planning.tape worked.G |> Array.map (fun e -> e.Label)) "the tape names the same steps"
+            let undone = restored |> send [ Key "Undo" ]
+            Expect.equal (Planning.source undone.G a1 1) "" "and the last step can be taken back: the undo came with it"
+        testCase "what cannot be opened is told in the status line and changes nothing: a text that is no plan, a plan of another ledger, a plan when a step has been taken" <| fun () ->
+            let fresh = planModel ()
+            let bad = fresh |> send [ Restore "not a plan" ]
+            Expect.stringContains bad.Notice "could not be read" "garbage"
+            Expect.equal (bad.Log, bad.Steps) ([], 0) "no step"
+            let other = fresh |> send [ Restore (PlanLog.encode [ WriteCells("x", [ (999999, 0, "1") ]) ]) ]
+            Expect.stringContains other.Notice "another ledger" "a cell that this ledger has not"
+            Expect.equal other.Steps 0 "and nothing was replayed"
+            let line = fresh |> send [ Restore (PlanLog.encode [ CorrectLine("x", 99999999, 1.0) ]) ]
+            Expect.stringContains line.Notice "another ledger" "a line that this ledger has not"
+            let busy = planModel () |> put 0 0 "1"
+            let late = busy |> send [ Restore (PlanLog.encode [ WriteCells("x", [ (0, 1, "2") ]) ]) ]
+            Expect.stringContains late.Notice "not opened" "a step was taken while it loaded"
+            Expect.equal (Planning.source late.G 0 1) "" "what was typed is not thrown away, and the plan is not mixed"
+        testCase "saved to files and opened again: the plan of a desktop is a file, written by the autosave and read by a fresh model" <| fun () ->
+            let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "accounting-plan-" + System.Guid.NewGuid().ToString("N"))
+            try
+                let store = FSharp.Wasm.Store.Store.prefixed "accounting/" (FSharp.Wasm.Store.Files.FileStore.create dir)
+                let worked = planModel () |> put 0 0 "250" |> put 1 2 "=Budget+1"
+                let saver = FSharp.Wasm.Store.Autosaver(store, "plan", 100.0, 1000.0, 0)
+                saver.Observe(worked.Steps, 0.0, fun () -> PlanLog.encode (List.rev worked.Log))
+                saver.Observe(worked.Steps, 500.0, fun () -> PlanLog.encode (List.rev worked.Log))
+                Expect.equal (saver.State, saver.Writes) (FSharp.Wasm.Store.Saved, 1) "written"
+                let loaded = ref None
+                store.Load "plan" (fun r -> loaded.Value <- Some r)
+                match loaded.Value with
+                | Some(Ok(Some text)) ->
+                    let reopened = planModel () |> send [ Restore text ]
+                    Expect.equal (sources reopened [ (0, 0); (1, 2) ]) [ "250"; "=Budget+1" ] "the cells came back from the file"
+                | other -> failwithf "nothing was saved: %A" other
+            finally (if System.IO.Directory.Exists dir then System.IO.Directory.Delete(dir, true))
+    ]
+
+let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; scene ]

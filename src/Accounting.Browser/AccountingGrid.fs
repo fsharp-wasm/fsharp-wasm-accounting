@@ -17,6 +17,7 @@ open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
 open FSharp.Graphics.Canvas
 open FSharp.Wasm.Edit
+open FSharp.Wasm.Store
 open Accounting
 
 /// A million journal lines: the size at which a pivot table is worth having an engine for.
@@ -30,7 +31,30 @@ type Page() =
     let app = App.create text Lines Gfx.now
     let mutable seen = -1
 
+    // the plan is kept in the browser's storage: what it holds is the log of its steps, saved a moment after the last one (`Autosaver`) and when the page is left
+    let store = Browser.Stores.local |> Store.prefixed "accounting/"
+    let saver = Autosaver(store, "plan", 400.0, 4000.0, 0)
+    let mutable told = ""
+    let encode () = PlanLog.encode (List.rev app.Model.Log)
+
     member _.App = app
+    member _.Writes = saver.Writes
+
+    /// Open the plan that was saved, if there is one.  A text that cannot be opened (another kind of document, a newer version) is kept as `plan.refused` before the next step is saved over it.
+    member _.Open() =
+        store.Load "plan" (fun r ->
+            match r with
+            | Ok(Some text) ->
+                app.Dispatch(Restore text)
+                if app.Model.Notice <> "" then
+                    store.Save "plan.refused" text ignore
+                    app.Dispatch(Notify(app.Model.Notice + " The saved text is kept as plan.refused."))
+                saver.Reset app.Model.Logged
+            | Ok None -> ()
+            | Error e -> app.Dispatch(Notify("The saved plan could not be read: " + e + ".")))
+
+    /// The page is being left: what has not been saved is saved now.
+    member _.Leave() = saver.Flush encode
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
 
@@ -43,6 +67,15 @@ type Page() =
         | Chord.Paste -> Browser.Clipboard.readText (fun t -> app.Dispatch(Pasted t)) ignore
         | Chord.Press k -> host.Input(KeyDown k) |> ignore
     member _.Frame(nowMs: float) =
+        saver.Observe(app.Model.Logged, nowMs, encode)
+        match saver.State with
+        | Failed e when told <> e ->
+            told <- e
+            app.Dispatch(Notify("The plan could not be saved: " + e + "."))
+        | Saved when told <> "" ->
+            told <- ""
+            app.Dispatch(Notify "")
+        | _ -> ()
         // the model changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
         if app.Version <> seen then
             seen <- app.Version
@@ -52,7 +85,13 @@ type Page() =
 let private page = Page()
 
 [<CompiledName("start")>]
-let start () : unit = Gfx.init "gfx"
+let start () : unit =
+    Gfx.init "gfx"
+    page.Open()
+
+/// The page is hidden or closed: save at once what the autosave still waits to write.
+[<CompiledName("onLeave")>]
+let onLeave () : unit = page.Leave()
 
 [<CompiledName("onResize")>]
 let onResize (w: float) (h: float) (ratio: float) : unit = page.Resize(float32 w, float32 h, float32 ratio)
@@ -156,6 +195,17 @@ let planCells () : int = Planning.count page.App.Model.G
 
 [<CompiledName("planSteps")>]
 let planSteps () : int = page.App.Model.Steps
+
+/// The steps that are in the log of the plan (what is saved), and how many times the plan was written to the store.
+[<CompiledName("planLogged")>]
+let planLogged () : int = page.App.Model.Logged
+
+[<CompiledName("planWrites")>]
+let planWrites () : int = page.Writes
+
+/// The status line holds a notice (a saved plan that could not be opened, a plan that could not be saved).
+[<CompiledName("notice")>]
+let notice () : int = page.App.Model.Notice.Length
 
 [<CompiledName("planEditing")>]
 let planEditing () : bool = page.App.Model.Editing.IsSome

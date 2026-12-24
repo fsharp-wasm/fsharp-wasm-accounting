@@ -53,6 +53,12 @@ type Model =
       Correcting: LineEdit option
       /// how many steps are on the tape: what tells a model after a step from one before it
       Steps: int
+      /// the steps of the plan, the newest first: what is saved (`PlanLog`) and what replaying gives the plan back
+      Log: PlanOp list
+      /// how many steps the log holds (a stamp that an autosave can ask for every frame without walking the list)
+      Logged: int
+      /// something to tell that is no step: a saved plan that could not be read
+      Notice: string
       LastRecalc: Recalc option
       /// the index of the measure shown: Actual, Budget, Variance, Variance %
       Measure: int
@@ -95,6 +101,10 @@ type Msg =
     | EditText of string
     /// a text from the clipboard: into the line that is being written, or, in a cell of the plan, written as it is
     | Pasted of string
+    /// the text that was saved for this plan (the host loaded it): its steps are taken again on a plan that has had none
+    | Restore of string
+    /// something for the status line that the host knows (the plan could not be saved); "" takes it away
+    | Notify of string
     /// the caret goes to this place of the line that is being written (a press in it), and with `true` the selection is extended to it (a drag)
     | Caret of int * bool
     | CommitEdit
@@ -301,6 +311,9 @@ module Model =
               Editing = None
               Correcting = None
               Steps = 0
+              Log = []
+              Logged = 0
+              Notice = ""
               LastRecalc = None
               Measure = 0
               RowOpen = openTo cube.RowTree 1
@@ -367,13 +380,20 @@ module Model =
                 Steps = (Planning.tape m.G).Length
                 LastRecalc = Some { Cell = cell; Changed = changed; Reached = a.Flushed.Reached; Ran = a.Flushed.Ran } }
 
+    /// The model after a step that is logged: `stepped`, and the step is the newest of the log (nothing is logged when the graph took no step).
+    let private logged (op: PlanOp) (m: Model) (cell: string) (result: (FSharp.Wasm.Graph.Applied * int) option) : Model =
+        let next = stepped m cell result
+        if result.IsSome then { next with Log = op :: next.Log; Logged = next.Logged + 1 } else next
+
     /// Keep what was typed: one step on the tape (nothing when it is what the cell holds).
     let private commitEdit (m: Model) : Model =
         match m.Editing with
         | Some e ->
             let cell = Plan.cellName m e.Account e.Period
             if Planning.source m.G e.Account e.Period = e.Text then { m with Editing = None }
-            else stepped { m with Editing = None } cell (Some (Planning.write m.G (cell + " = " + e.Text) e.Account e.Period e.Text))
+            else
+                let label = cell + " = " + e.Text
+                logged (WriteCells(label, [ (e.Account, e.Period, e.Text) ])) { m with Editing = None } cell (Some (Planning.write m.G label e.Account e.Period e.Text))
         | None -> m
 
     /// The label of the last step on the tape: what undo and redo name in the status line.
@@ -384,18 +404,18 @@ module Model =
 
     let private undoEdit (m: Model) : Model =
         let r = Planning.undo m.G
-        stepped { m with Editing = None; Correcting = None } (lastLabel m) r
+        logged UndoStep { m with Editing = None; Correcting = None } (lastLabel m) r
 
     let private redoEdit (m: Model) : Model =
         let r = Planning.redo m.G
-        stepped { m with Editing = None; Correcting = None } (lastLabel m) r
+        logged RedoStep { m with Editing = None; Correcting = None } (lastLabel m) r
 
     /// Write texts into cells of the plan as one step on the tape.  A cell that already holds the text is left alone; with nothing left to write there is no step.  `what` is how the status line and the
     /// tape name it.
     let private writeCells (m: Model) (what: string) (cells: (int * int * string) list) : Model =
         match cells |> List.filter (fun (account, period, text) -> Planning.source m.G account period <> text) with
         | [] -> m
-        | changed -> stepped m what (Some(Planning.writeMany m.G what changed))
+        | changed -> logged (WriteCells(what, changed)) m what (Some(Planning.writeMany m.G what changed))
 
     /// Empty the cells of the plan that are selected, a range at once: the ledger's budget is there again.
     let private clearPlanCells (m: Model) : Model =
@@ -457,7 +477,7 @@ module Model =
                 if amount = m.Facts.Values.[0].[e.Line] then { m with Correcting = None }
                 else
                     let label = Lines.reference e.Line + " Actual = " + Format.amount amount
-                    stepped { m with Correcting = None } label (Some (Planning.correct m.G label e.Line amount))
+                    logged (CorrectLine(label, e.Line, amount)) { m with Correcting = None } label (Some (Planning.correct m.G label e.Line amount))
              | None -> m)
         | None -> m
 
@@ -466,7 +486,7 @@ module Model =
         match Lines.selected m with
         | Some line when Planning.isCorrected m.G line ->
             let label = Lines.reference line + " Actual back to the ledger"
-            stepped m label (Some (Planning.uncorrect m.G label line))
+            logged (UncorrectLine(label, line)) m label (Some (Planning.uncorrect m.G label line))
         | _ -> m
 
     /// What a key does while a booked amount is being corrected: the keys of the line of text, Enter keeps it, Escape throws it away.
@@ -533,6 +553,38 @@ module Model =
             elif (Plan.selected m).IsSome then commitEdit (beginEdit m (Some t))
             elif (Lines.selected m).IsSome then commitCorrection (beginCorrection m (Some t))
             else m
+
+    // ── the saved plan ──
+
+    /// Whether a step names cells and lines that this ledger has: a saved plan of another ledger is refused, not replayed into a crash.
+    let private fits (m: Model) (op: PlanOp) : bool =
+        let accounts = m.Facts.Dimensions.[Ledger.Accounts].Tree.Leaves
+        let periods = m.Facts.Dimensions.[Ledger.Periods].Tree.Leaves
+        match op with
+        | WriteCells(_, cells) -> cells |> List.forall (fun (a, p, _) -> a >= 0 && a < accounts && p >= 0 && p < periods)
+        | CorrectLine(_, line, _) | UncorrectLine(_, line) -> line >= 0 && line < m.Facts.Count
+        | UndoStep | RedoStep -> true
+
+    /// One step of a saved plan, taken again exactly as it was (so that it is logged again too).
+    let private replayOp (m: Model) (op: PlanOp) : Model =
+        match op with
+        | WriteCells(label, cells) -> logged op m label (Some(Planning.writeMany m.G label cells))
+        | CorrectLine(label, line, amount) -> logged op m label (Some(Planning.correct m.G label line amount))
+        | UncorrectLine(label, line) -> logged op m label (Some(Planning.uncorrect m.G label line))
+        | UndoStep -> logged op m (lastLabel m) (Planning.undo m.G)
+        | RedoStep -> logged op m (lastLabel m) (Planning.redo m.G)
+
+    /// A saved plan, opened: the plan, the tape and the undo come out as they were.  It is refused with a reason when it cannot be read, when it is of another ledger, or when a step has been taken
+    /// already (what the person did while it was loading is not thrown away).
+    let private restore (m: Model) (text: string) : Model =
+        if not m.Log.IsEmpty then { m with Notice = "The saved plan was not opened: a step had been taken already." }
+        else
+            match PlanLog.decode text with
+            | Error e -> { m with Notice = "The saved plan could not be read: " + e + "." }
+            | Ok ops ->
+                match ops |> List.tryFindIndex (fun op -> not (fits m op)) with
+                | Some i -> { m with Notice = "The saved plan is of another ledger: its step " + string (i + 1) + " names a cell or a line that this one has not." }
+                | None -> ops |> List.fold replayOp { m with Notice = ""; Editing = None; Correcting = None }
 
     /// What a key does to the table that is on show.
     let private gridKey (m: Model) (k: string) : Model =
@@ -612,6 +664,8 @@ module Model =
             | BeginEdit initial -> beginEdit m initial
             | EditText t -> (match m.Editing with Some e -> { m with Editing = Some { e with Buf = TextBuf.create t } } | None -> m)
             | Pasted t -> paste m t
+            | Restore text -> restore m text
+            | Notify text -> { m with Notice = text }
             | Caret(i, extend) ->
                 (match m.Editing, m.Correcting with
                  | Some e, _ -> { m with Editing = Some { e with Buf = TextBuf.moveTo i extend e.Buf } }
