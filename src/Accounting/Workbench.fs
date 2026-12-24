@@ -566,7 +566,7 @@ module Workbench =
         let inExplorer = (match ui.State.Focus with Some f -> f.StartsWith "wb/" | None -> false)
         let palette =
             match wb.Palette with
-            | Some p -> Palette.view ui commands wb p window "Type a command: table, measure, new project, undo …" (fun () -> ui.Send ClosePalette) (fun m -> ui.Send m)
+            | Some p -> Palette.view ui commands wb p window (Palette.look "Type a command: table, measure, new project, undo …") (fun () -> ui.Send ClosePalette) (fun m -> ui.Send m)
             | None -> Empty
         Ui.rootText ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Group [ Shell.view ui "shell" shell window page; palette ])
 
