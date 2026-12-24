@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Accounting/Accounting.fsproj" />
+    <ProjectReference Include="../../src/Accounting.Desktop/Accounting.Desktop.fsproj" />
     <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Store.Files/FSharp.Wasm.Store.Files.fsproj" />
     <ProjectReference Include="../../lib/wasmecto/src/Wasmecto.fsproj" />
   </ItemGroup>
