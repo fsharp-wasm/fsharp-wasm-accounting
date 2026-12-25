@@ -105,9 +105,10 @@ dotnet run --project src/Accounting.Desktop -c Release -- --dir ~/accounting-dat
 ```
 
 Without a window (a machine without a display, a test): `--script FILE --shot OUT.png` runs a script of events (`click`, `key`, `type`, `chord`, `wait`; see `Script.fs`) and writes what is on the screen as a PNG; the same directory
-opened again shows the book and the plan that the script left (`tests/Accounting.Tests`, "The desktop host"). **The window itself has not been run in the container that this was written in**: Skia's GL initialisation crashes there
-(SIGSEGV in libSkiaSharp.so under Xvfb with Mesa 25, in the `DesktopRunner` of fsharp-wasm-graphics too), so the window's drawing, its mouse and its keyboard are what that library does and what its tests of key names check, not
-something seen. The universal shell with a web view (`fsharp-wasm-embedded`, which would run the compiled module and not this program) is not built.
+opened again shows the book and the plan that the script left (`tests/Accounting.Tests`, "The desktop host"). The window itself is run too, in a virtual display (Xvfb with Mesa's software GL; `tests/desktop/window.sh`, in CI): the mouse and the keyboard of X open a book from the tree, choose the measure from the command
+palette and write a plan cell, the window is closed by the message of a window manager, the files hold the plan, and a second start opens them and leaves them as they were. What was seen on a screen is that, on software GL;
+a real GPU, a window manager, a high-DPI display, the clipboard of the system and a Wayland session were not tried. (Skia crashed when the window was opened until 2026-12-25: it asks for the EGL functions by name and a GLX
+context answers every name with a stub; `FSharp.Graphics.Host.Window` refuses the names of EGL now.) The universal shell with a web view (`fsharp-wasm-embedded`, which would run the compiled module and not this program) is not built.
 
 ## Not yet
 

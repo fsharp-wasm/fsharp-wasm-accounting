@@ -26,6 +26,11 @@ jobs:
         run: source build/env.sh && dotnet build FSharp.Wasm.Accounting.slnx -c Release
       - name: Tests
         run: source build/env.sh && dotnet run --project tests/Accounting.Tests -c Release --no-build
+      - name: The desktop program in its window (Xvfb, Mesa's software GL, the mouse and the keyboard of X)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool imagemagick libglfw3 libgl1-mesa-dri python3-xlib
+          bash tests/desktop/window.sh
 
   # The module as WebAssembly GC: compiled by fsharp-wasm, driven in Chromium.
   wasm:
