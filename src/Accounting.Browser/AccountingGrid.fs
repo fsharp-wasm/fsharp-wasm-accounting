@@ -31,6 +31,8 @@ type Page() =
     let host = CanvasHost text
     let app = App.create text Lines Gfx.now
     let mutable seen = -1
+    // when a finger starts to write a cell: `?keyboard=second-tap` in the address, else with the first tap
+    do app.Dispatch(SetTypeOn(TypeOn.ofName (Browser.Location.queryParam "keyboard")))
 
     // the plan is kept in the store that the address asks for (the browser's storage unless it says another): see `Keep.plan`
     let keep = Keep.plan (Browser.Stores.ofLocation "accounting/") "plan" app

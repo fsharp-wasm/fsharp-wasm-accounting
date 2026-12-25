@@ -650,6 +650,12 @@ let correcting =
             Expect.equal (View.keyboard (Some "grid") line) 1 "the booked amount of a line"
             Expect.equal (View.keyboard (Some "measure/1") line) 0 "a button has the focus"
             Expect.equal (View.keyboard None line) 0 "nothing has it"
+
+        testCase "where the second tap writes, a selected cell asks for no keyboard until it is written" <| fun () ->
+            Expect.equal (TypeOn.ofName "second-tap", TypeOn.ofName "", TypeOn.ofName "nonsense") (TypeOn.SecondTap, TypeOn.FirstTap, TypeOn.FirstTap) "the names of the setting"
+            for m in [ planModel () |> select 0 0; linesTab 0 (init () |> send [ SetMeasure 1 ]) ] |> List.map (send [ SetTypeOn TypeOn.SecondTap ]) do
+                Expect.equal (View.keyboard (Some "grid") m) 0 "selected"
+                Expect.equal (View.keyboard (Some "grid") (m |> send [ Key "F2" ])) 1 "written"
         testCase "a corrected amount is the booked amount of the line, and every total above it moves by the difference" <| fun () ->
             let m0 = init () |> send [ Fold true ]
             let line = lineAt (linesTab 3 m0) 3
@@ -875,6 +881,14 @@ let private click (app: WorkbenchApp) (window: Vec2) (id: string) =
 
 let workbench =
     testList "Workbench" [
+        testCase "when a finger starts to write is the setting of every ledger, of one that is opened later too" <| fun () ->
+            let app = newApp ()
+            let settings () = app.Model.Books |> List.map (fun b -> b.Ledger.TypeOn)
+            app.Dispatch(Pick "p2")
+            app.Dispatch(WbTypeOn TypeOn.SecondTap)
+            app.Dispatch(Pick "p3")
+            Expect.equal (settings ()) [ TypeOn.SecondTap; TypeOn.SecondTap ] "the open book and the later one"
+
         testCase "it starts with the tree and no book: the shell, one section, the groups open, a word where the ledger will be" <| fun () ->
             let app = newApp ()
             let nodes = nodesOf app wide

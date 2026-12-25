@@ -244,11 +244,11 @@ try {
   await choose(968, 427);                                                                // the dot of Tokyo
   check('a press on a place opens its journal lines in a tab', (await ex('tabCount')) === tabsBefore + 1 && (await ex('activeTab')) === tabsBefore, `${await ex('tabCount')} ${await ex('activeTab')}`);
   // a touch screen: a finger.  A swipe moves the table (a mouse would have selected a range), on a phone and on a screen as wide as a desk
-  const touch = async (width, height) => {
+  const touch = async (width, height, query = '') => {
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
     const at = await context.newPage();
     at.on('pageerror', (e) => errors.push(e.message));
-    await at.goto(`${base}/web/`);
+    await at.goto(`${base}/web/${query}`);
     await at.waitForFunction(() => window.__module?.exports?.lines, null, { timeout: 90000 });
     await at.waitForTimeout(600);
     await at.locator('#gfx').scrollIntoViewIfNeeded();
@@ -291,6 +291,31 @@ try {
   await phone.page.waitForTimeout(300);
   check('and what is typed there is the correction', (await phone.held('corrections')) === 1 && Math.abs((await phone.held('lineAmount')) - 12) < 1e-9, `${await phone.held('corrections')} ${await phone.held('lineAmount')}`);
   await phone.context.close();
+
+  // `?keyboard=second-tap`: the first tap selects, a tap on the selected cell writes it
+  const later = () => touch(390, 844, '?keyboard=second-tap');
+  const writes = async (at, x, y, what, held) => {
+    await at.tap(x, y);
+    const quiet = !(await at.typing());
+    await at.tap(x, y);
+    check(`where the second tap writes, the first tap on ${what} opens no keyboard and the second writes it`, quiet && (await at.typing()) && (await at.held(held)), `${quiet} ${await at.typing()} ${await at.held(held)}`);
+    await at.page.keyboard.type('12');                                                  // over the old text, which is selected
+    await at.page.keyboard.press('Enter');
+    await at.page.waitForTimeout(300);
+  };
+  const plan = await later();
+  await plan.tap(122, 115);                                                              // Budget, open all, and across to a month
+  await plan.tap(plan.width - 16 - 68, 71);
+  for (let i = 0; i < 2; i++) await plan.swipe([340, 400], [172, 400]);
+  await writes(plan, 300, 354, 'a cell of the plan', 'planEditing');
+  check('and what is typed is in the plan', (await plan.held('planCells')) === 1, String(await plan.held('planCells')));
+  await plan.context.close();
+  const lines = await later();
+  for (let i = 0; i < 2; i++) await lines.tap(lines.width - 16 - 68, 224 + 32 + 14);     // the total's lines: the second tap on a sum still opens them
+  for (let i = 0; i < 3; i++) await lines.swipe([300, 420], [130, 420]);
+  await writes(lines, 200, 224 + 32 + 14, 'a booked amount', 'lineEditing');
+  check('and what is typed is the correction', (await lines.held('corrections')) === 1 && Math.abs((await lines.held('lineAmount')) - 12) < 1e-9, `${await lines.held('corrections')} ${await lines.held('lineAmount')}`);
+  await lines.context.close();
 
   const tablet = await touch(1000, 700);
   await tablet.swipe([500, 480], [500, 320]);

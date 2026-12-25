@@ -36,6 +36,18 @@ type LineEdit =
     { Line: int; Buf: TextBuf }
     member e.Text = e.Buf.Text
 
+/// When a finger starts to write a cell (a plan cell, the booked amount of a line).  A mouse writes by typing either way.
+[<RequireQualifiedAccess>]
+type TypeOn =
+    /// the tap that selects the cell opens the keyboard of the screen; a tap on the selected cell opens what is behind it, as a click does
+    | FirstTap
+    /// the first tap selects; a tap on the selected cell writes it
+    | SecondTap
+
+module TypeOn =
+    /// The setting as a host writes it (the address of a page): "second-tap", else the first tap.
+    let ofName (name: string) : TypeOn = if name = "second-tap" then TypeOn.SecondTap else TypeOn.FirstTap
+
 /// What a step of the plan did, for the status line: the cell, how many cells came out with another value (the cell itself, and what reads it), and what the engine did for it: how many
 /// calcs the step reached and how many of those it ran (the rest came out the same and were left alone).
 type Recalc = { Cell: string; Changed: int; Reached: int; Ran: int }
@@ -84,6 +96,7 @@ type Model =
       /// the costs of the cost centres for the map, with the version of the ledger's corrections they were built from
       Costs: (int * Cube) option
       Viewport: Vec2
+      TypeOn: TypeOn
       /// Shift is held: the host's `UiState` tracks it (one state for everything on the canvas), and tells the table with `UiMsg(UiMsg.Shift _)`
       Shift: bool
       /// what making the lines and building the cube took, in milliseconds (the host measures)
@@ -93,6 +106,8 @@ type Model =
 type Msg =
     | UiMsg of UiMsg
     | Resize of Vec2
+    /// when a finger starts to write a cell: the host's setting
+    | SetTypeOn of TypeOn
     | SetPivot of int
     | TogglePivots
     | SetMeasure of int
@@ -348,6 +363,7 @@ module Model =
               Chart = Flow
               Year = 0
               ChartPointer = None
+              TypeOn = TypeOn.FirstTap
               PivotMenu = false
               Costs = None
               Viewport = Vec2.create 1280.0f 800.0f
@@ -695,6 +711,7 @@ module Model =
                     let t1 = clock ()
                     { turned m p with CubeMs = t1 - t0 }
             | SetMeasure i -> { m with Measure = i; Editing = None }
+            | SetTypeOn t -> { m with TypeOn = t }
             | ToggleRow i -> if i < m.Rows.Length then reflow { m with RowOpen = toggle m.RowOpen m.Rows.[i] } else m
             | ToggleCol i -> if i < m.Cols.Length then reflow { m with ColOpen = toggle m.ColOpen m.Cols.[i] } else m
             | Fold openAll ->

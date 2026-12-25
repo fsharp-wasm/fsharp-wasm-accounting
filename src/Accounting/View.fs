@@ -142,6 +142,14 @@ module View =
                     (Chart.figureWith (ChartTheme.ofTheme th) [] [] m.ChartPointer (fun at -> ui.Send(ChartPointer at)) ignore (fun names -> ui.Send(ChartPick names))
                         (figure m) w (max 80.0f (h - top))) ]
 
+    /// Whether a tap on the cell that is selected writes it instead of opening what is behind it: a finger, where the keyboard waits for the second tap.
+    let private tapWrites (ui: Ui<Msg>) (m: Model) : bool = m.TypeOn = TypeOn.SecondTap && Ui.byFinger ui
+
+    /// The selected cell is written, with its text selected: what is typed takes its place (the keyboard of a screen has no key that selects all), a tap in the text keeps it.
+    let private write (ui: Ui<Msg>) =
+        ui.Send(Key "F2")
+        ui.Send(Key "Ctrl+A")
+
     /// The table that is on show, in the tab that is chosen.
     let private table (ui: Ui<Msg>) (m: Model) : Scene =
         if m.Tab = "charts" then
@@ -164,7 +172,7 @@ module View =
                     { Frame = Model.detailFrame m d; State = d.Grid; Corner = "Date"
                       Row = Model.Table.detailRow m d; Col = Model.Table.detailCol; Cell = Model.Table.detailCell m d
                       OnState = fun s -> ui.Send(GridState(d.Id, s))
-                      OnToggleRow = ignore; OnToggleCol = ignore; OnOpen = fun _ _ -> () })
+                      OnToggleRow = ignore; OnToggleCol = ignore; OnOpen = fun _ _ -> if tapWrites ui m then write ui })
         | None ->
             let p = Pivots.all.[m.Pivot]
             Tabs.panel "tabs" "Pivot"
@@ -174,7 +182,7 @@ module View =
                       OnState = fun s -> ui.Send(GridState("pivot", s))
                       OnToggleRow = fun i -> ui.Send(ToggleRow i)
                       OnToggleCol = fun i -> ui.Send(ToggleCol i)
-                      OnOpen = fun r c -> ui.Send(OpenCell(r, c)) })
+                      OnOpen = fun r c -> if tapWrites ui m && (Model.Plan.selected m).IsSome then write ui else ui.Send(OpenCell(r, c)) })
 
     /// The line under the table.  What was measured of the table is left out where the whole line would not fit.
     let private status (ui: Ui<Msg>) (m: Model) (width: float32) : string =
@@ -260,11 +268,14 @@ module View =
             over
         ]
 
-    /// What the platform is asked for after a tap of a finger: its on-screen keyboard (1) while the focus is on a cell that is written, a plan cell or the booked amount of a line, else none
-    /// (0).  The keyboard of text and not the pad of numbers: the pad of some phones has no minus sign, and a cost is negative.
+    /// What the platform is asked for after a tap of a finger: its on-screen keyboard (1) while the focus is on a cell that is written, a plan cell or the booked amount of a line, and, where
+    /// the first tap writes (`TypeOn`), on one that is selected; else none (0).  The keyboard of text and not the pad of numbers: the pad of some phones has no minus sign, and a cost is negative.
     let keyboard (focus: string option) (m: Model) : int =
+        let writing () =
+            m.Editing.IsSome || m.Correcting.IsSome
+            || (m.TypeOn = TypeOn.FirstTap && ((Model.Plan.selected m).IsSome || (Model.Lines.selected m).IsSome))
         match focus with
-        | Some("grid" | "cell-edit" | "formula-edit") when m.Editing.IsSome || m.Correcting.IsSome || (Model.Plan.selected m).IsSome || (Model.Lines.selected m).IsSome -> 1
+        | Some("grid" | "cell-edit" | "formula-edit") when writing () -> 1
         | _ -> 0
 
     /// The single-page grid: the page under its own heading, and the keys of the table.
