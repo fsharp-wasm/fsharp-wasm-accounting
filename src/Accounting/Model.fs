@@ -72,8 +72,15 @@ type Model =
       /// the table of the steps on the tape
       HistoryGrid: Grid.State
       Details: Detail list
-      /// "pivot", or the id of a detail
+      /// "pivot", "history", "charts", or the id of a detail
       Tab: string
+      /// the chart on show in the Charts tab, and of which year (an index of `Report.years`)
+      Chart: Chart
+      Year: int
+      /// where the pointer is over the chart (local to it)
+      ChartPointer: Vec2 option
+      /// the costs of the cost centres for the map, with the version of the ledger's corrections they were built from
+      Costs: (int * Cube) option
       Viewport: Vec2
       /// Shift is held: the host's `UiState` tracks it (one state for everything on the canvas), and tells the table with `UiMsg(UiMsg.Shift _)`
       Shift: bool
@@ -111,6 +118,11 @@ type Msg =
     | CancelEdit
     | Undo
     | Redo
+    | ShowChart of Chart
+    | ShowYear of int
+    | ChartPointer of Vec2 option
+    /// a part of the chart was pressed: the names of the data it is about
+    | ChartPick of string[]
 
 module Layout =
     let pad = 16.0f
@@ -324,6 +336,10 @@ module Model =
               HistoryGrid = Grid.start
               Details = []
               Tab = "pivot"
+              Chart = Flow
+              Year = 0
+              ChartPointer = None
+              Costs = None
               Viewport = Vec2.create 1280.0f 800.0f
               Shift = false
               GenMs = t1 - t0
@@ -333,23 +349,42 @@ module Model =
     /// The ledger of the single-page grid: the seed that its screenshots and tests have always had.
     let init (lines: int) (clock: unit -> float) : Model * Cmd<Msg> = initWith lines 20261123u clock
 
-    let private detailTitle (m: Model) (rowNode: int) (colNode: int) : string =
-        let short (s: string) = if s.Length > 18 then s.Substring(0, 17) + "…" else s
-        short (nodeLabel m.Cube.RowTree rowNode) + " · " + short (nodeLabel m.Cube.ColTree colNode)
+    let private shortened (s: string) : string = if s.Length > 18 then s.Substring(0, 17) + "…" else s
 
-    /// The lines behind a cell, in a tab (the tab that is already open for it, when there is one).  At most six tabs are kept: the oldest goes.
+    /// Lines in a tab of their own (the tab that is already open for them, when there is one).  At most six tabs of lines are kept: the oldest goes.
+    let private openLines (m: Model) (id: string) (row: string) (col: string) (entries: unit -> int[]) : Model =
+        if m.Details |> List.exists (fun d -> d.Id = id) then { m with Tab = id }
+        else
+            let d = { Id = id; Title = shortened row + " · " + shortened col; Entries = entries (); Grid = Grid.start }
+            let kept = if m.Details.Length >= 6 then List.tail m.Details else m.Details
+            { m with Details = kept @ [ d ]; Tab = id }
+
+    /// The lines behind a cell.
     let private openCell (m: Model) (r: int) (c: int) : Model =
         if r >= m.Rows.Length || c >= m.Cols.Length then m
         else
             let p = Pivots.all.[m.Pivot]
             let rowNode = m.Rows.[r]
             let colNode = m.Cols.[c]
-            let id = "d" + string m.Pivot + ":" + string rowNode + ":" + string colNode
-            if m.Details |> List.exists (fun d -> d.Id = id) then { m with Tab = id }
-            else
-                let d = { Id = id; Title = detailTitle m rowNode colNode; Entries = Facts.entries m.Facts p.RowDim rowNode p.ColDim colNode; Grid = Grid.start }
-                let kept = if m.Details.Length >= 6 then List.tail m.Details else m.Details
-                { m with Details = kept @ [ d ]; Tab = id }
+            openLines m ("d" + string m.Pivot + ":" + string rowNode + ":" + string colNode) (nodeLabel m.Cube.RowTree rowNode) (nodeLabel m.Cube.ColTree colNode)
+                (fun () -> Facts.entries m.Facts p.RowDim rowNode p.ColDim colNode)
+
+    /// The lines behind a part of the chart that is on show.
+    let private openPart (m: Model) (names: string[]) : Model =
+        match Report.picked m.Facts m.Chart names with
+        | Some(dim, node) ->
+            let period = Report.period m.Facts.Dimensions.[Ledger.Periods].Tree m.Year
+            { openLines m ("c" + string dim + ":" + string node + ":" + string period) m.Facts.Dimensions.[dim].Tree.Nodes.[node].Label Report.years.[m.Year]
+                  (fun () -> Report.lines m.Facts dim node period) with ChartPointer = None }
+        | None -> m
+
+    /// The costs of the cost centres are built when the map is on show and the ledger has been corrected since (or they were never built).
+    let private charted (m: Model) : Model =
+        let version = m.G.Ledger.Peek
+        match m.Tab, m.Chart, m.Costs with
+        | "charts", Places, Some(built, _) when built = version -> m
+        | "charts", Places, _ -> { m with Costs = Some(version, Report.costs m.Facts) }
+        | _ -> m
 
     let private closeTab (m: Model) (id: string) : Model =
         let rest = m.Details |> List.filter (fun d -> d.Id <> id)
@@ -675,4 +710,8 @@ module Model =
             | CancelEdit -> { m with Editing = None }
             | Undo -> undoEdit m
             | Redo -> redoEdit m
-        next, Cmd.none
+            | ShowChart chart -> { m with Chart = chart; ChartPointer = None }
+            | ShowYear year -> { m with Year = year; ChartPointer = None }
+            | ChartPointer at -> { m with ChartPointer = at }
+            | ChartPick names -> openPart m names
+        charted next, Cmd.none

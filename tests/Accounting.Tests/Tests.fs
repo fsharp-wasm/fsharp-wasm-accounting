@@ -488,7 +488,7 @@ let scene =
             Expect.stringContains after.Value "Total" "the selected cell is said"
             app.Dispatch(OpenCell(1, 1))
             let tabs = SemanticTree.walk (build ()) |> Array.filter (fun s -> s.Role = Role.Tab)
-            Expect.equal tabs.Length 3 "the pivot, the history and the lines of the cell"
+            Expect.equal tabs.Length 4 "the pivot, the history, the charts and the lines of the cell"
             Expect.isTrue (tabs |> Array.exists (fun s -> s.Selected && s.Name <> "Pivot")) "the new tab is the one on show"
         testCase "the History tab is a table of its own, and builds with no step on the tape too" <| fun () ->
             let app = App.create TextEngine.approximate 5000 clock
@@ -501,6 +501,97 @@ let scene =
             let app = App.create TextEngine.approximate 1000 clock
             app.Build(0.0f, Vec2.create 900.0f 600.0f) |> ignore
             Expect.equal app.Model.Viewport (Vec2.create 900.0f 600.0f) "the size"
+    ]
+
+// ── the charts: the same numbers as the table, and a press on a part opens its lines ──
+
+let private periodOf (m: Model) (year: int) : int = Report.period m.Facts.Dimensions.[Ledger.Periods].Tree year
+
+/// What the lines of the tab on show add up to (the Actual amounts).
+let private onShow (m: Model) : float = (m.Details |> List.find (fun d -> d.Id = m.Tab)).Entries |> Array.sumBy (fun line -> m.Facts.Values.[0].[line])
+
+let charts =
+    testList "Charts" [
+        testCase "the money flow holds what comes in and goes out: every node between gives as much as it takes, and the result closes it" <| fun () ->
+            let m = init ()
+            let n = Report.flow m.G.Accounts.Peek 0 0
+            let sum (ends: int[]) (node: int) = Seq.sum (seq { for e in 0 .. n.From.Length - 1 do if ends.[e] = node then yield n.Weights.[e] })
+            for node in 0 .. n.Names.Length - 1 do
+                let into, out = sum n.To node, sum n.From node
+                if into > 0.0 && out > 0.0 then Expect.approxEqual into out 1e-4 n.Names.[node]
+            let total = Cube.value m.G.Accounts.Peek 0 0 0
+            let result = if total < 0.0 then "Loss" else "Profit"
+            let at = (Network.index result n).Value
+            Expect.approxEqual (sum n.From at + sum n.To at) (abs total) 1e-4 "the result is the total of the table"
+        testCase "the size of an account is what was booked on it, without its sign, and the plan is in the budget" <| fun () ->
+            let m = planModel ()
+            let size (measure: int) (m: Model) = (Report.accounts m.G.Accounts.Peek measure 0).[0]
+            Expect.approxEqual (size 0 m) (abs (Cube.value m.G.Accounts.Peek 0 m.G.Accounts.Peek.RowTree.LeafNodes.[0] 0)) 1e-6 "Actual"
+            // read before the step: the plan is one graph that the models of a run share
+            let budget, actual = size 1 m, size 0 m
+            let planned = put 0 0 "1000000000" m
+            Expect.isTrue (size 1 planned > budget + 900000000.0) "a planned month is in the size of the account"
+            Expect.approxEqual (size 0 planned) actual 1e-6 "Actual is not planned"
+        testCase "the costs of the places are the costs of the ledger, year by year" <| fun () ->
+            let m = init ()
+            let costs = Report.costs m.Facts
+            let spent (year: int) = Report.places costs 0 (periodOf m year) |> Array.sumBy snd
+            let revenue = Cube.value m.G.Accounts.Peek 0 m.G.Accounts.Peek.RowTree.Nodes.[0].Children.[0] 0
+            Expect.approxEqual (spent 0) (revenue - Cube.value m.G.Accounts.Peek 0 0 0) 1e-4 "revenue less the result"
+            Expect.approxEqual (spent 1 + spent 2) (spent 0) 1e-4 "the years add up"
+            Expect.equal (Report.places costs 0 0).Length Ledger.centreLocations.Length "every cost centre has its place"
+        testCase "a pressed part is the node it names: the particular one of a path or of a flow, a centre by its name, nothing for the result" <| fun () ->
+            let f = (init ()).Facts
+            let label (dim: int, node: int) = f.Dimensions.[dim].Tree.Nodes.[node].Label
+            let picked chart names = Report.picked f chart names |> Option.map label
+            Expect.equal (picked Accounts [| "Revenue"; "Revenue / Services"; "Revenue / Services / 4011 Support" |]) (Some "4011 Support") "a leaf of the treemap"
+            Expect.equal (picked Accounts [| "Operating expenses"; "Operating expenses / IT" |]) (Some "IT") "a group, though an account is called like other things"
+            Expect.equal (picked Flow [| "Product sales"; "Money in" |]) (Some "Product sales") "the flow out of a group"
+            Expect.equal (picked Flow [| "Money in"; "Financial" |]) (Some "Financial") "the flow into a class"
+            Expect.equal (picked Flow [| "Money in"; "Profit" |]) None "no account"
+            Expect.equal (picked Places [| "Tokyo" |]) (Some "Tokyo") "a place"
+        testCase "a pressed place opens its cost lines of the year in a tab, the same tab the second time" <| fun () ->
+            let m = init () |> send [ Select "charts"; ShowChart Places; ShowYear 2; ChartPick [| "Berlin" |] ]
+            Expect.equal (m.Details |> List.map (fun d -> d.Title)) [ "Berlin · 2026" ] "named after the place and the year"
+            let _, map = m.Costs.Value
+            let cost = Report.places map 0 (periodOf m 2) |> Array.find (fun (name, _) -> name = "Berlin") |> snd
+            Expect.approxEqual (-(onShow m)) cost 1e-4 "the lines add up to what the map says"
+            let again = m |> send [ Select "charts"; ChartPick [| "Berlin" |] ]
+            Expect.equal again.Details.Length 1 "no second tab"
+            Expect.equal again.Tab m.Tab "and it is on show"
+        testCase "a corrected line is on the map when the map is on show" <| fun () ->
+            let m = init () |> send [ Select "charts"; ShowChart Places; ChartPick [| "Paris" |] ]
+            let line = (m.Details.Head).Entries.[0]
+            let spent (m: Model) = Report.places (snd m.Costs.Value) 0 0 |> Array.sumBy snd
+            // read now: the correction is written into the ledger's array
+            let before, amount = spent m, m.Facts.Values.[0].[line]
+            let next = m |> send [ GridState(m.Tab, { Grid.start with Selected = Some(0, 3) }); Key "0"; Key "Enter"; Select "charts" ]
+            Expect.approxEqual (spent next) (before + amount) 1e-4 "a line of costs set to nothing is gone from the costs"
+        testCase "the charts are built on the page: the choices, the years, and a press on the treemap opens lines" <| fun () ->
+            let app = App.create TextEngine.approximate 5000 clock
+            let window = Vec2.create 1280.0f 800.0f
+            app.Dispatch(Select "charts")
+            for chart, _ in Report.charts do
+                app.Dispatch(ShowChart chart)
+                let names = SemanticTree.walk (app.Build(0.0f, window)) |> Array.filter (fun s -> s.Role = Role.Tab) |> Array.map (fun s -> s.Name)
+                for wanted in [ "Charts"; "Money flow"; "Accounts"; "Places"; "Both years"; "2026" ] do
+                    Expect.isTrue (Array.contains wanted names) wanted
+            app.Dispatch(ShowChart Accounts)
+            let room = Layout.gridRect window
+            let at = Vec2.create (room.X + room.W * 0.5f) (room.Y + room.H * 0.5f)
+            Hit.Dispatcher().Handle(app.Build(0.0f, window), PointerDown(at, 0)) |> ignore
+            Expect.equal app.Model.Details.Length 1 "the lines of the account under the pointer"
+            Expect.equal app.Model.Tab app.Model.Details.Head.Id "on show"
+        testCase "the choices fit a phone, one below the other" <| fun () ->
+            let app = App.create TextEngine.approximate 1000 clock
+            let window = Vec2.create 390.0f 800.0f
+            app.Dispatch(Select "charts")
+            let scene = app.Build(0.0f, window)
+            let nodes = SemanticTree.collect (Resolve.resolve TextEngine.approximate 10000.0f scene)
+            let boundsOf (name: string) = (nodes |> Array.find (fun n -> n.Info.Role = Role.TabList && n.Info.Name = name)).Bounds
+            let which, year = boundsOf "Chart", boundsOf "Year"
+            Expect.isTrue (year.Y >= which.Y + which.H) "below"
+            Expect.isTrue (which.X + which.W <= window.X && year.X + year.W <= window.X) "inside the window"
     ]
 
 // ── the ledger: the booked amount of a journal line, corrected in the tab of the lines ──
@@ -1314,4 +1405,4 @@ let desktop =
             finally (if System.IO.Directory.Exists dir then System.IO.Directory.Delete(dir, true))
     ]
 
-let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene ]
+let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene; charts ]

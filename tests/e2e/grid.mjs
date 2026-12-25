@@ -38,7 +38,7 @@ try {
   check('the module holds a million journal lines', (await ex('lines')) === 1000000, String(await ex('lines')));
   console.log(`  (a million lines made in ${(await ex('generatedMs')).toFixed(1)} ms, the cube built in ${(await ex('pivotMs')).toFixed(1)} ms)`);
   const start = await counts();
-  check('it starts with the total, the classes and the groups (18 rows) and the years and quarters (11 columns), and two tabs: the pivot and the history', start.rows === 18 && start.cols === 11 && start.tabs === 2 && start.r === -1, JSON.stringify(start));
+  check('it starts with the total, the classes and the groups (18 rows) and the years and quarters (11 columns), and three tabs: the pivot, the history and the charts', start.rows === 18 && start.cols === 11 && start.tabs === 3 && start.r === -1, JSON.stringify(start));
   check('the page is painted', (await look()).colours > 12);
   if (shot) await page.screenshot({ path: `${shot}/grid-start.png` });
 
@@ -78,22 +78,22 @@ try {
   await page.mouse.click(...cell(1, 2));
   await press('Enter');
   s = await counts();
-  check('Enter opens the lines behind the cell as a tab, and it is on show', s.tabs === 3 && s.active === 2, JSON.stringify(s));
+  check('Enter opens the lines behind the cell as a tab, and it is on show', s.tabs === 4 && s.active === 3, JSON.stringify(s));
   if (shot) await page.screenshot({ path: `${shot}/grid-tab.png` });
   await press('ArrowDown'); await press('ArrowDown');
   s = await counts();
   check('with a tab on show the keys move its table, not the pivot', s.r === 1 && s.c === 2, JSON.stringify(s));
-  // the tab strip is at y = 186: the pivot tab first, then the history, then the lines; a click on the first one goes back
+  // the tab strip is at y = 186: the pivot tab first, then the history, the charts, then the lines; a click on the first one goes back
   await page.mouse.click(...at(16 + 40, 186 + 18));
   await page.waitForTimeout(200);
   s = await counts();
-  check('a click on the Pivot tab shows the pivot table again', s.active === 0 && s.tabs === 3, JSON.stringify(s));
+  check('a click on the Pivot tab shows the pivot table again', s.active === 0 && s.tabs === 4, JSON.stringify(s));
   // the buttons: the second pivot, a measure, Fold all
   await changed('the second pivot (cost centres by periods) is another table', async () => { await page.mouse.click(...at(330, 54 + 17)); });
   check('it is the second pivot, and it has the regions and their centres (1 + 3 + 7 rows)', (await ex('pivot')) === 1 && (await counts()).rows === 1 + 3 + 7, JSON.stringify(await counts()));
   await page.mouse.click(...at(120, 54 + 17));
   await page.waitForTimeout(250);
-  check('the first pivot again', (await ex('pivot')) === 0 && (await counts()).tabs === 2);
+  check('the first pivot again', (await ex('pivot')) === 0 && (await counts()).tabs === 3);
   await changed('another measure (Budget) is another table', async () => { await page.mouse.click(...at(16 + 64 + 100, 98 + 17)); });
   check('the measure is Budget', (await ex('measure')) === 1, String(await ex('measure')));
   // wheel: scrolling moves the table
@@ -226,6 +226,23 @@ try {
   await page.waitForTimeout(250);
   check('the History tab shows the tape', (await ex('activeTab')) === 1, String(await ex('activeTab')));
   if (shot) await page.screenshot({ path: `${shot}/grid-history.png` });
+  // the charts: the same ledger drawn.  The choices are at the top of the tab (y = 224), the chart below them
+  const choose = async (x, y = 224 + 17) => { await page.mouse.click(...at(x, y)); await page.mouse.move(...at(900, 100)); await page.waitForTimeout(250); };
+  await choose(188, 186 + 18);
+  check('the Charts tab shows the money flow', (await ex('activeTab')) === 2 && (await ex('chart')) === 0, `${await ex('activeTab')} ${await ex('chart')}`);
+  const flow = await look();
+  if (shot) await page.screenshot({ path: `${shot}/grid-flow.png` });
+  await choose(166);
+  const accounts = await look();
+  check('the choice of the accounts draws their treemap', (await ex('chart')) === 1 && differs(flow.px, accounts.px), String(await ex('chart')));
+  await choose(244);
+  check('the choice of the places draws the map', (await ex('chart')) === 2 && differs(accounts.px, (await look()).px), String(await ex('chart')));
+  await choose(479);
+  check('and a year is chosen beside it', (await ex('chartYear')) === 2, String(await ex('chartYear')));
+  if (shot) await page.screenshot({ path: `${shot}/grid-places.png` });
+  const tabsBefore = await ex('tabCount');
+  await choose(968, 427);                                                                // the dot of Tokyo
+  check('a press on a place opens its journal lines in a tab', (await ex('tabCount')) === tabsBefore + 1 && (await ex('activeTab')) === tabsBefore, `${await ex('tabCount')} ${await ex('activeTab')}`);
   check('no errors in the page console', errors.length === 0, errors.join(' | '));
 } finally { await browser.close(); server.close(); }
 const failed = failures();

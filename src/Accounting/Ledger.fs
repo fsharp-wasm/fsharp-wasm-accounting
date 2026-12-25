@@ -54,10 +54,19 @@ module Ledger =
                 for _ in accounts do out.Add c.Sign
         out.ToArray()
 
+    /// Whether an account (its leaf) is one of revenue; the others are costs.
+    let isRevenue (account: int) : bool = signs.[account] > 0.0
+
     let centrePaths : string[][] =
         [| [| "EMEA"; "Berlin" |]; [| "EMEA"; "Paris" |]; [| "EMEA"; "London" |]
            [| "Americas"; "New York" |]; [| "Americas"; "Austin" |]
            [| "APAC"; "Singapore" |]; [| "APAC"; "Tokyo" |] |]
+
+    /// Where the cost centres are (longitude, latitude), in the order of `centrePaths`.
+    let centreLocations : (float32 * float32)[] =
+        [| 13.40f, 52.52f; 2.35f, 48.86f; -0.13f, 51.51f
+           -74.01f, 40.71f; -97.74f, 30.27f
+           103.82f, 1.35f; 139.69f, 35.68f |]
 
     let private monthNames = [| "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" |]
     let firstYear = 2025

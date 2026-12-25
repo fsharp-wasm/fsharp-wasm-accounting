@@ -15,6 +15,7 @@
     <Compile Include="Planning.fs" />
     <Compile Include="PlanLog.fs" />
     <Compile Include="Arrangement.fs" />
+    <Compile Include="Report.fs" />
     <Compile Include="Model.fs" />
     <Compile Include="View.fs" />
     <Compile Include="App.fs" />
@@ -34,5 +35,8 @@
     <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.SceneDsl/FSharp.Graphics.SceneDsl.fsproj" />
     <ProjectReference Include="../../lib/gui/src/FSharp.Gui/FSharp.Gui.fsproj" />
     <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Icons/FSharp.Graphics.Icons.fsproj" />
+    <ProjectReference Include="../../lib/gui/src/FSharp.Gui.Charts/FSharp.Gui.Charts.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Figures/FSharp.Graphics.Figures.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.World/FSharp.Graphics.World.fsproj" />
   </ItemGroup>
 </Project>

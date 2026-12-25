@@ -119,7 +119,7 @@ let rowsShown () : int = page.App.Model.Rows.Length
 let colsShown () : int = page.App.Model.Cols.Length
 
 [<CompiledName("tabCount")>]
-let tabCount () : int = 2 + page.App.Model.Details.Length
+let tabCount () : int = 3 + page.App.Model.Details.Length
 
 [<CompiledName("pivot")>]
 let pivot () : int = page.App.Model.Pivot
@@ -127,11 +127,11 @@ let pivot () : int = page.App.Model.Pivot
 [<CompiledName("measure")>]
 let measure () : int = page.App.Model.Measure
 
-/// The tab on show: 0 is the pivot table, 1 the history of the plan, n + 1 the n-th tab of lines.
+/// The tab on show: 0 is the pivot table, 1 the history of the plan, 2 the charts, n + 2 the n-th tab of lines.
 [<CompiledName("activeTab")>]
 let activeTab () : int =
     let m = page.App.Model
-    if m.Tab = "pivot" then 0 elif m.Tab = "history" then 1 else 2 + (m.Details |> List.findIndex (fun d -> d.Id = m.Tab))
+    if m.Tab = "pivot" then 0 elif m.Tab = "history" then 1 elif m.Tab = "charts" then 2 else 3 + (m.Details |> List.findIndex (fun d -> d.Id = m.Tab))
 
 /// How far the table on show is scrolled, in pixels.
 [<CompiledName("offsetY")>]
@@ -159,6 +159,13 @@ let selectedCol () : int =
     match page.App.Model.Main.Selected with
     | Some(_, c) -> c
     | None -> -1
+
+/// The chart on show in the Charts tab (0 the money flow, 1 the accounts, 2 the places) and its year (0 both).
+[<CompiledName("chart")>]
+let chart () : int = match page.App.Model.Chart with Flow -> 0 | Accounts -> 1 | Places -> 2
+
+[<CompiledName("chartYear")>]
+let chartYear () : int = page.App.Model.Year
 
 [<CompiledName("frame")>]
 let frame (nowMs: float) : unit = page.Frame nowMs

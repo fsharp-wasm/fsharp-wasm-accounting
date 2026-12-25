@@ -5,7 +5,7 @@
 <!-- /status -->
 
 <!-- platform -->
-> **Part of the [fsharp-wasm platform](https://fsharp-wasm.github.io/projects/)**: applications. Builds on [core](https://github.com/fsharp-wasm/fsharp-wasm-core), [graphics](https://github.com/fsharp-wasm/fsharp-wasm-graphics), [runtime](https://github.com/fsharp-wasm/fsharp-wasm-runtime).
+> **Part of the [fsharp-wasm platform](https://fsharp-wasm.github.io/projects/)**: applications. Builds on [core](https://github.com/fsharp-wasm/fsharp-wasm-core), [graphics](https://github.com/fsharp-wasm/fsharp-wasm-graphics), [gui](https://github.com/fsharp-wasm/fsharp-wasm-gui), [runtime](https://github.com/fsharp-wasm/fsharp-wasm-runtime).
 > [All projects](https://fsharp-wasm.github.io/projects/) · [Roadmap](https://fsharp-wasm.github.io/docs/roadmap/) · [Tests](https://fsharp-wasm.github.io/tests/) · [Benchmarks](https://fsharp-wasm.github.io/benchmarks/) · [Live demos](https://fsharp-wasm.github.io/demos/)
 
 An accounting grid: a ledger of **one million journal lines** as a pivot table that **folds its rows and columns to their totals**, turns (accounts, cost centres, periods), shows
@@ -15,6 +15,22 @@ Actual, Budget and the variance between them, and opens **the lines behind any c
 ![The pivot table: accounts by periods, every class and group a total](docs/images/accounting-grid.png)
 
 ![The journal lines behind a cell, in a tab](docs/images/accounting-grid-lines.png)
+
+## The charts
+
+The **Charts** tab draws the same ledger (2026-12-25), in **Actual** or in **Budget** as chosen above the table (a variance is no quantity to draw; Actual is shown), for both years or one:
+
+- **Money flow**: the groups of revenue into one, out of it the classes of costs and their groups, and what was missing (the loss) or is left (the profit). A Sankey diagram.
+- **Accounts**: every account as large as what was booked on it, inside its group and class. A treemap.
+- **Places**: the cost centres on a world map, each as large as its costs. The map shows the ledger's budget and the booked amounts; the plan is by account and month, so it is not in it.
+
+A **press on a part** (a band, a block, a place) opens its journal lines as a tab, as a cell of the table does. The figures are those of `FSharp.Graphics.Figures`, drawn on the page by `Chart.figureWith` of `FSharp.Gui.Charts`; what
+they show is taken from the cubes by `src/Accounting/Report.fs`, which draws nothing and is tested against the totals of the table.
+
+![The money flow of the ledger as a Sankey diagram](docs/images/accounting-charts.png)
+
+A frame while the pointer moves over a chart, measured 2026-12-25 in a headless Chromium without a GPU (300 frames each, one run): money flow 0.5 ms median (1.5 ms at the 95th percentile), accounts 0.6 ms (1.4 ms), the map 3.9 ms (7.2 ms).
+The charts and the world map made the grid's module larger: 1.49 MB, 389 KB with gzip (before: 636 KB and 217 KB, which includes the newer versions of the libraries underneath).
 
 ## The workbench: a tree of projects
 
@@ -87,12 +103,12 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 
 | path | what it is |
 |---|---|
-| `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Model` (pivots, folding, tabs, keys, editing), `View` (`page` is a ledger as a page of a window, `view` the single page), `App`, `Workspace` (the tree of projects as a value), `Workbench` (the shell, the explorer, the books) |
+| `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Report` (what the charts show), `Model` (pivots, folding, tabs, keys, editing), `View` (`page` is a ledger as a page of a window, `view` the single page), `App`, `Workspace` (the tree of projects as a value), `Workbench` (the shell, the explorer, the books) |
 | `src/Accounting.Browser`, `src/Accounting.Workbench.Browser` | the modules: the exports that `runtime/gfx.js` calls, and the counts and places the tests read |
 | `tests/Accounting.Tests` | the ledger, the model, the workspace, the workbench and the scene, under .NET |
 | `src/Accounting.Desktop` | the workbench in a native window, and without one for a script; what is kept goes to files |
 | `tests/e2e/grid.mjs`, `tests/e2e/workbench.mjs`, `tests/e2e/persist.mjs`, `tests/e2e/workbench-persist.mjs`, `tests/e2e/persist-surreal.mjs`, `tests/perf/grid.mjs` | the compiled modules in Chromium: what they do, what the grid costs |
-| `lib/*` | submodules: graphics (the scene graph, the canvas host), gui (the widgets: `Grid`, `Tabs`, `Tree`, `Shell`), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
+| `lib/*` | submodules: graphics (the scene graph, the canvas host, the figures and the world map), gui (the widgets: `Grid`, `Tabs`, `Tree`, `Shell`, the charts on a page), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
 
 ## On the desktop
 

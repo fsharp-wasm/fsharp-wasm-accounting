@@ -8,8 +8,13 @@ open FSharp.Graphics.Scene
 open FSharp.Graphics.SceneDsl
 open FSharp.Gui
 open FSharp.Wasm.Edit
+open FSharp.Graphics.Plot
+open FSharp.Graphics.Figures
 
 module View =
+
+    /// The countries under the cost centres, read once.
+    let private world = lazy (World.inhabited ())
 
     /// A row of buttons from `x`, each as wide as its text; the one that is chosen is the filled one.
     let private buttons (ui: Ui<Msg>) (x: float32) (y: float32) (items: (string * string * bool * (unit -> unit)) list) : Scene =
@@ -50,6 +55,7 @@ module View =
         let ty = (h - th.FontSize * 1.2f) * 0.5f
         let hint =
             if Pivots.all.[m.Pivot].RowDim = Ledger.Centres || Pivots.all.[m.Pivot].ColDim = Ledger.Centres then "The plan is written on a table of accounts and months."
+            elif m.Tab = "charts" then "Press a part of a chart to see its journal lines."
             elif m.Details.Length > 0 && m.Tab <> "pivot" && m.Tab <> "history" then "Select the Actual amount of a line: F2 or type to correct it, Delete to take the correction back, Ctrl+Z to undo."
             elif m.Measure <> 1 then "Choose the Budget measure, select a month of an account, then F2 or type to plan it."
             else "Select a month of an account: F2 or type to plan it, Delete to empty it, Ctrl+Z to undo."
@@ -81,9 +87,49 @@ module View =
             TextField.viewEditing ui "cell-edit" name (fun t -> ui.Send(EditText t)) (fun i extend -> ui.Send(Caret(i, extend)))
                 { Value = b.Text; Placeholder = ""; Width = w; Height = h; Caret = b.Caret; Anchor = b.Anchor; Active = true })
 
+    /// The chart that is chosen, of the year that is chosen, in Actual or in Budget (a variance is no quantity to draw).
+    let private figure (m: Model) : Figure =
+        let measure = if m.Measure = 1 then 1 else 0
+        let period = Report.period m.Facts.Dimensions.[Ledger.Periods].Tree m.Year
+        let title (what: string) = what + " · " + Model.measureName measure + " · " + Report.years.[m.Year]
+        match m.Chart with
+        | Flow -> Flow.sankey (title "Money flow") (Report.flow m.G.Accounts.Peek measure period)
+        | Accounts ->
+            let cube = m.G.Accounts.Peek
+            Tree.treemap (title "Accounts by size") cube.RowTree (Report.accounts cube measure period)
+        | Places ->
+            let costs = match m.Costs with Some(_, built) -> built | None -> Report.costs m.Facts
+            let places =
+                Report.places costs measure period
+                |> Array.mapi (fun i (name, cost) ->
+                    let lon, lat = Ledger.centreLocations.[i]
+                    { Name = name; At = { Lon = lon; Lat = lat }; Value = cost })
+            Atlas.create (title "Costs by place") (world.Force()) |> Atlas.places places |> Atlas.figure
+
+    /// The charts, in the room of the table: which chart and which year, and the chart in what is left.  A press on a part opens its lines.
+    let private charts (ui: Ui<Msg>) (m: Model) (w: float32) (h: float32) : Scene =
+        let th = ui.Theme
+        let choice (id: string) (name: string) (chosen: int) (choose: int -> unit) (texts: string[]) =
+            Segmented.view ui id name [ for i in 0 .. texts.Length - 1 -> { Segmented.Text = texts.[i]; Chosen = (i = chosen); Choose = fun () -> choose i } ]
+        let which, whichW =
+            choice "chart" "Chart" (Report.charts |> Array.findIndex (fun (c, _) -> c = m.Chart)) (fun i -> ui.Send(ShowChart(fst Report.charts.[i]))) (Array.map snd Report.charts)
+        let year, yearW = choice "year" "Year" m.Year (fun i -> ui.Send(ShowYear i)) Report.years
+        // side by side where there is room, one below the other on a narrow page
+        let beside = whichW + th.Gap + yearW <= w
+        let row = th.ControlHeight + th.Gap
+        let top = if beside then row else 2.0f * row
+        Group [ which
+                (if beside then shift (whichW + th.Gap) 0.0f year else shift 0.0f row year)
+                shift 0.0f top
+                    (Chart.figureWith (ChartTheme.ofTheme th) [] [] m.ChartPointer (fun at -> ui.Send(ChartPointer at)) ignore (fun names -> ui.Send(ChartPick names))
+                        (figure m) w (max 80.0f (h - top))) ]
+
     /// The table that is on show, in the tab that is chosen.
     let private table (ui: Ui<Msg>) (m: Model) : Scene =
-        if m.Tab = "history" then
+        if m.Tab = "charts" then
+            let r = Layout.gridRect m.Viewport
+            Tabs.panel "tabs" "Charts" (charts ui m r.W r.H)
+        elif m.Tab = "history" then
             // the tape is read once for the whole table, not once for each cell
             let tape = Planning.tape m.G
             Tabs.panel "tabs" "History"
@@ -138,7 +184,7 @@ module View =
             [ for i in 0 .. Model.measureCount - 1 -> ("measure" + string i, Model.measureName i, (i = m.Measure), (fun () -> ui.Send(SetMeasure i))) ]
         let foldW = th.PadX * 2.0f + Ui.textWidth ui th.FontSize "Fold all" + th.PadX * 2.0f + Ui.textWidth ui th.FontSize "Open all" + th.Gap
         let tab (id: string) (title: string) (closable: bool) : Tabs.Tab = { Id = id; Title = title; Closable = closable }
-        let tabs = tab "pivot" "Pivot" false :: tab "history" "History" false :: (m.Details |> List.map (fun d -> tab d.Id d.Title true))
+        let tabs = tab "pivot" "Pivot" false :: tab "history" "History" false :: tab "charts" "Charts" false :: (m.Details |> List.map (fun d -> tab d.Id d.Title true))
         let strip =
             Tabs.viewNamed ui "tabs" "Tables"
                 { Tabs.make tabs m.Tab (fun id -> ui.Send(Select id)) with Width = r.W; OnClose = fun id -> ui.Send(Close id) }
