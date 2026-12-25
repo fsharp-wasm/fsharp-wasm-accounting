@@ -260,6 +260,13 @@ module View =
             over
         ]
 
+    /// What the platform is asked for after a tap of a finger: its on-screen keyboard (1) while the focus is on a cell that is written, a plan cell or the booked amount of a line, else none
+    /// (0).  The keyboard of text and not the pad of numbers: the pad of some phones has no minus sign, and a cost is negative.
+    let keyboard (focus: string option) (m: Model) : int =
+        match focus with
+        | Some("grid" | "cell-edit" | "formula-edit") when m.Editing.IsSome || m.Correcting.IsSome || (Model.Plan.selected m).IsSome || (Model.Lines.selected m).IsSome -> 1
+        | _ -> 0
+
     /// The single-page grid: the page under its own heading, and the keys of the table.
     let view (ui: Ui<Msg>) (size: Vec2) (m: Model) : Scene =
         Ui.rootText ui (fun k -> ui.Send(Key k)) (fun t -> ui.Send(Key t)) (page ui "Accounting grid" size m)

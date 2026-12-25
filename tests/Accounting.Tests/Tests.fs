@@ -642,6 +642,14 @@ let private correctTo (r: int) (text: string) (m: Model) : Model = m |> linesTab
 
 let correcting =
     testList "Ledger lines" [
+        testCase "the keyboard of the platform is asked for where something is written, and only there" <| fun () ->
+            let m = init () |> send [ SetMeasure 1 ]
+            Expect.equal (View.keyboard (Some "grid") m) 0 "no cell is selected"
+            let line = linesTab 0 m
+            Expect.equal (View.keyboard (Some "grid") (planModel () |> select 0 0)) 1 "a cell of the plan"
+            Expect.equal (View.keyboard (Some "grid") line) 1 "the booked amount of a line"
+            Expect.equal (View.keyboard (Some "measure/1") line) 0 "a button has the focus"
+            Expect.equal (View.keyboard None line) 0 "nothing has it"
         testCase "a corrected amount is the booked amount of the line, and every total above it moves by the difference" <| fun () ->
             let m0 = init () |> send [ Fold true ]
             let line = lineAt (linesTab 3 m0) 3

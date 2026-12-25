@@ -243,33 +243,59 @@ try {
   const tabsBefore = await ex('tabCount');
   await choose(968, 427);                                                                // the dot of Tokyo
   check('a press on a place opens its journal lines in a tab', (await ex('tabCount')) === tabsBefore + 1 && (await ex('activeTab')) === tabsBefore, `${await ex('tabCount')} ${await ex('activeTab')}`);
-  // a phone: a finger, 390 px.  A swipe moves the table (a mouse would have selected a range), the pivot is chosen from a list, and fold all is an icon beside it
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  const small = await phone.newPage();
-  small.on('pageerror', (e) => errors.push(e.message));
-  await small.goto(`${base}/web/`);
-  await small.waitForFunction(() => window.__module?.exports?.lines, null, { timeout: 90000 });
-  await small.waitForTimeout(600);
-  await small.locator('#gfx').scrollIntoViewIfNeeded();
-  const screen = await small.locator('#gfx').boundingBox();
-  const held = (name) => small.evaluate((n) => window.__module.exports[n](), name);
-  const tap = async (x, y) => { await small.touchscreen.tap(screen.x + x, screen.y + y); await small.waitForTimeout(300); };
-  const cdp = await phone.newCDPSession(small);
-  const finger = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y]) => ({ x: screen.x + x, y: screen.y + y })) });
-  await finger('touchStart', [250, 560]);
-  for (let y = 535; y >= 360; y -= 25) await finger('touchMove', [250, y]);
-  await finger('touchEnd');
-  await small.waitForTimeout(300);
+  // a touch screen: a finger.  A swipe moves the table (a mouse would have selected a range), on a phone and on a screen as wide as a desk
+  const touch = async (width, height) => {
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+    const at = await context.newPage();
+    at.on('pageerror', (e) => errors.push(e.message));
+    await at.goto(`${base}/web/`);
+    await at.waitForFunction(() => window.__module?.exports?.lines, null, { timeout: 90000 });
+    await at.waitForTimeout(600);
+    await at.locator('#gfx').scrollIntoViewIfNeeded();
+    const screen = await at.locator('#gfx').boundingBox();
+    const cdp = await context.newCDPSession(at);
+    const finger = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y]) => ({ x: screen.x + x, y: screen.y + y })) });
+    const swipe = async ([x0, y0], [x1, y1]) => {
+      await finger('touchStart', [x0, y0]);
+      for (let k = 1; k <= 7; k++) await finger('touchMove', [x0 + (x1 - x0) * k / 7, y0 + (y1 - y0) * k / 7]);
+      await finger('touchEnd');
+      await at.waitForTimeout(300);
+    };
+    return { context, page: at, width: screen.width, swipe,
+             held: (name) => at.evaluate((n) => window.__module.exports[n](), name),
+             tap: async (x, y) => { await at.touchscreen.tap(screen.x + x, screen.y + y); await at.waitForTimeout(300); },
+             typing: () => at.evaluate(() => document.activeElement?.tagName === 'INPUT') };
+  };
+
+  const phone = await touch(390, 844);
+  await phone.swipe([250, 560], [250, 360]);
   // the swipe is longer than what the table has left to show: it stops at its end
-  check('on a phone a swipe scrolls the table and selects nothing', (await held('offsetY')) > 100 && (await held('selectedRow')) === -1, `${await held('offsetY')} ${await held('selectedRow')}`);
-  await tap(100, 71);                                                                    // the list of pivots, then its second row (rows of 44 px)
-  await tap(100, 54 + 34 + 4 + 4 + 44 + 22);
-  check('the pivot is chosen from the list', (await held('pivot')) === 1, String(await held('pivot')));
-  const open = await held('rowsShown');
-  await tap(screen.width - 16 - 22, 71);
-  check('and fold all folds the table to its total', (await held('rowsShown')) < open, `${open} ${await held('rowsShown')}`);
-  if (shot) await small.screenshot({ path: `${shot}/grid-phone.png` });
-  await phone.close();
+  check('on a phone a swipe scrolls the table and selects nothing', (await phone.held('offsetY')) > 100 && (await phone.held('selectedRow')) === -1, `${await phone.held('offsetY')} ${await phone.held('selectedRow')}`);
+  await phone.tap(100, 71);                                                              // the list of pivots, then its second row (rows of 44 px)
+  await phone.tap(100, 54 + 34 + 4 + 4 + 44 + 22);
+  check('the pivot is chosen from the list', (await phone.held('pivot')) === 1, String(await phone.held('pivot')));
+  const open = await phone.held('rowsShown');
+  await phone.tap(phone.width - 16 - 22, 71);
+  check('and fold all folds the table to its total', (await phone.held('rowsShown')) < open, `${open} ${await phone.held('rowsShown')}`);
+  if (shot) await phone.page.screenshot({ path: `${shot}/grid-phone.png` });
+  // the booked amount of a line is corrected with the keyboard of the screen: the total's lines, across to their Actual column, a tap on an amount
+  const tabs = await phone.held('tabCount'), total = [phone.width - 16 - 68, 224 + 32 + 14];
+  await phone.tap(...total);
+  await phone.tap(...total);
+  check('two taps on a cell open its lines, and no keyboard', (await phone.held('tabCount')) === tabs + 1 && !(await phone.typing()), String(await phone.held('tabCount')));
+  for (let i = 0; i < 3; i++) await phone.swipe([300, 420], [130, 420]);
+  await phone.tap(200, 224 + 32 + 14);
+  check('a tap on a booked amount opens the on-screen keyboard', await phone.typing());
+  await phone.page.keyboard.type('12');
+  await phone.page.keyboard.press('Enter');
+  await phone.page.waitForTimeout(300);
+  check('and what is typed there is the correction', (await phone.held('corrections')) === 1 && Math.abs((await phone.held('lineAmount')) - 12) < 1e-9, `${await phone.held('corrections')} ${await phone.held('lineAmount')}`);
+  await phone.context.close();
+
+  const tablet = await touch(1000, 700);
+  await tablet.swipe([500, 480], [500, 320]);
+  check('on a touch screen as wide as a desk a swipe scrolls the table too', (await tablet.held('offsetY')) > 100 && (await tablet.held('selectedRow')) === -1, `${await tablet.held('offsetY')} ${await tablet.held('selectedRow')}`);
+  await tablet.context.close();
   check('no errors in the page console', errors.length === 0, errors.join(' | '));
 } finally { await browser.close(); server.close(); }
 const failed = failures();

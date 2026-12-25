@@ -593,6 +593,13 @@ module Workbench =
             | None -> Empty
         Ui.rootText ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Group [ Shell.view ui "shell" shell window page; palette ])
 
+    /// The keyboard of the platform, as `View.keyboard` asks for it: also for the name that is typed and for the command palette.
+    let keyboard (focus: string option) (wb: Workbench) : int =
+        match focus with
+        | Some "wb/name" when wb.Renaming.IsSome -> 1
+        | _ when wb.Palette.IsSome -> 1
+        | _ -> book wb wb.Active |> Option.map (fun b -> View.keyboard focus b.Ledger) |> Option.defaultValue 0
+
     /// The workbench as a program for a host: the window's own messages are `Gui`, a window of another size is told to the workbench together with the size that a ledger gets in it.
     let program (clock: unit -> float) : Program<Workbench, WbMsg> =
         { Update = update clock
