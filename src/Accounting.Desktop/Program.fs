@@ -80,7 +80,7 @@ let main argv =
     | None ->
         let clock = Diagnostics.Stopwatch.StartNew()
         Window.run "Accounting" 1280 800 (fun services ->
-            let clipboard = { Read = services.ReadClipboard; Write = services.WriteClipboard }
+            let clipboard : Clipboard = { Read = services.ReadClipboard; Write = services.WriteClipboard }
             let session = Session(fonts, store, Workspace.demo, clipboard, (fun () -> clock.Elapsed.TotalMilliseconds))
             session.Open()
             WindowApp(session, painter, services, o.Dir, o.Software) :> IDesktopApp)
