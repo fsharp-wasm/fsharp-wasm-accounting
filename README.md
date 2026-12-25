@@ -73,7 +73,7 @@ costs a frame the same as one of eighty. See [`FSharp.Wasm.Frame`](https://githu
 - **Arrow keys**, Page Up/Down, Home and End move; **Space** folds the row of the cell, **Shift+Space** the column; **Enter** (or a second click) opens the lines behind the cell as a tab;
   the **wheel** scrolls, with **Shift** sideways.
 - **Plan the budget**: on the **Budget** measure of accounts by periods (either way round), select a cell that is one account in one month and type (or **F2**): a number, or a formula that reads other cells (`=A1*2`,
-  `=SUM(A1:C1)`) and the ledger by name (`=Actual*1.1`, `=Budget+100`). **Enter** and **Tab** keep it, **Escape** throws it away, **Delete** empties the cell, **Ctrl+Z** and **Ctrl+Y** take a step back and do it again.
+  `=SUM(A1:C1)`) and the ledger by name (`=Actual*1.1`, `=Budget+100`). A cell opens with what was written into it, or with the ledger's budget in whole cents, and one that is kept as it was opened writes nothing. **Enter** and **Tab** keep it, **Escape** throws it away, **Delete** empties the cell, **Ctrl+Z** and **Ctrl+Y** take a step back and do it again.
   Every total above the cell moves by the difference and the variance follows; a formula marks its cell `ƒ`, a typed number `•`. The **History** tab lists the steps, newest first, with what the engine did for each:
   how many calcs it reached, how many ran, how many it left alone because they came out the same, and how many came out with another value.
 - **Ranges**: **Shift** with the arrows, **Shift+click** and a **drag** select the rectangle between two cells. **Ctrl+C** puts it on the clipboard as a spreadsheet does (tabs between the cells, a plan cell as what it
