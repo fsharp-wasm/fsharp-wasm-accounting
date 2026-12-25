@@ -97,6 +97,8 @@ type Model =
       Costs: (int * Cube) option
       Viewport: Vec2
       TypeOn: TypeOn
+      /// whether the screen's own pointer is a finger, as the host first said it: the rows of the tables go by it, and do not change under a later touch
+      Thumb: bool voption
       /// Shift is held: the host's `UiState` tracks it (one state for everything on the canvas), and tells the table with `UiMsg(UiMsg.Shift _)`
       Shift: bool
       /// what making the lines and building the cube took, in milliseconds (the host measures)
@@ -153,13 +155,22 @@ module Layout =
     let statusH = 30.0f
 
     /// Where the table is, for a canvas of `viewport`.
-    /// A table with its row header no wider than leaves room for one column beside it, so that a narrow page shows figures and not only their names.
-    let fit (metrics: Grid.Metrics) (width: float32) : Grid.Metrics =
-        { metrics with HeaderWidth = min metrics.HeaderWidth (max 120.0f (width - metrics.ColWidth)) }
-
     let gridRect (viewport: Vec2) : Rect =
         let y = tabsY + 38.0f
         Rect.create pad y (max 200.0f (viewport.X - 2.0f * pad)) (max 120.0f (viewport.Y - y - statusH - pad))
+
+    /// A page narrower than this is a phone's: its rows are as high as a thumb.  (Narrower than a book beside the tree of a small desktop window, which a mouse works.)
+    let private phoneBelow = 480.0f
+
+    /// A table of `rows` by `cols` in its place on a canvas of `viewport`: the row header no wider than leaves room for one column beside it, so that a narrow page shows figures and not
+    /// only their names, and on a phone or for a `thumb` rows that a thumb hits.
+    let frame (viewport: Vec2) (thumb: bool) (metrics: Grid.Metrics) (rows: int) (cols: int) : Grid.Frame =
+        let r = gridRect viewport
+        { Rows = rows; Cols = cols; Width = r.W; Height = r.H
+          Metrics =
+            { metrics with
+                HeaderWidth = min metrics.HeaderWidth (max 120.0f (r.W - metrics.ColWidth))
+                RowHeight = if thumb || viewport.X < phoneBelow then max metrics.RowHeight 44.0f else metrics.RowHeight } }
 
     /// The totals of a million lines are nine digits and two decimals: a column wide enough for them.
     let mainMetrics : Grid.Metrics = { Grid.metrics with ColWidth = 136.0f }
@@ -187,18 +198,14 @@ module Model =
     let private visible (tree: Hierarchy) (isOpen: bool[]) : int[] =
         if isOpen.[0] then Array.append [| 0 |] (Hierarchy.visible tree (fun i -> isOpen.[i])) else [| 0 |]
 
-    let mainFrame (m: Model) : Grid.Frame =
-        let r = Layout.gridRect m.Viewport
-        { Rows = m.Rows.Length; Cols = m.Cols.Length; Width = r.W; Height = r.H; Metrics = Layout.fit Layout.mainMetrics r.W }
+    let private frameOf (m: Model) = Layout.frame m.Viewport (m.Thumb = ValueSome true)
+
+    let mainFrame (m: Model) : Grid.Frame = frameOf m Layout.mainMetrics m.Rows.Length m.Cols.Length
 
     /// The steps on the tape, the newest first.
-    let historyFrame (m: Model) : Grid.Frame =
-        let r = Layout.gridRect m.Viewport
-        { Rows = m.Steps; Cols = Layout.historyColumns.Length; Width = r.W; Height = r.H; Metrics = Layout.fit Layout.historyMetrics r.W }
+    let historyFrame (m: Model) : Grid.Frame = frameOf m Layout.historyMetrics m.Steps Layout.historyColumns.Length
 
-    let detailFrame (m: Model) (d: Detail) : Grid.Frame =
-        let r = Layout.gridRect m.Viewport
-        { Rows = d.Entries.Length; Cols = Layout.detailColumns.Length; Width = r.W; Height = r.H; Metrics = Layout.fit Layout.detailMetrics r.W }
+    let detailFrame (m: Model) (d: Detail) : Grid.Frame = frameOf m Layout.detailMetrics d.Entries.Length Layout.detailColumns.Length
 
     let private nodeLabel (tree: Hierarchy) (id: int) : string = if id = 0 then "Total" else tree.Nodes.[id].Label
 
@@ -364,6 +371,7 @@ module Model =
               Year = 0
               ChartPointer = None
               TypeOn = TypeOn.FirstTap
+              Thumb = ValueNone
               PivotMenu = false
               Costs = None
               Viewport = Vec2.create 1280.0f 800.0f
@@ -701,6 +709,7 @@ module Model =
             match msg with
             | TogglePivots -> { m with PivotMenu = not m.PivotMenu }
             | UiMsg(UiMsg.Shift v) -> { m with Shift = v }
+            | UiMsg(UiMsg.Finger f) when m.Thumb.IsNone -> { m with Thumb = ValueSome f }
             | UiMsg _ -> m
             | Resize size -> fit { m with Viewport = size }
             | SetPivot p ->

@@ -654,6 +654,24 @@ let private correctTo (r: int) (text: string) (m: Model) : Model = m |> linesTab
 
 let correcting =
     testList "Ledger lines" [
+        testCase "a finger has buttons for what it has no key for: keep and cancel while writing, undo after a step" <| fun () ->
+            let page = App.create TextEngine.approximate 3000 clock
+            let tools () =
+                SemanticTree.walk (page.Build(0.0f, Vec2.create 390.0f 800.0f)) |> Array.choose (fun s -> if s.Role = Role.Button && (s.Id.StartsWith "edit/" || s.Id.StartsWith "steps/") then Some(s.Id, s.Disabled) else None) |> List.ofArray
+            page.Dispatch(SetMeasure 1)
+            page.Dispatch(Fold true)
+            let m = page.Model
+            let account = Seq.find (fun r -> (Model.Plan.leafAt m r 3).IsSome) (seq { 0 .. m.Rows.Length - 1 })
+            page.Dispatch(GridState("pivot", { m.Main with Selected = Some(account, 3) }))
+            Expect.equal (tools ()) [] "nothing to take back, nothing being written"
+            page.Dispatch(Key "F2")
+            Expect.equal (tools ()) [ "edit/cancel", false; "edit/keep", false ] "while writing"
+            page.Dispatch(Key "7")
+            page.Dispatch(Key "Enter")
+            Expect.equal (tools ()) [ "steps/undo", false; "steps/redo", true ] "after a step"
+            page.Finger false
+            Expect.equal (tools ()) [] "a mouse has its keys"
+
         testCase "the keyboard of the platform is asked for where something is written, and only there" <| fun () ->
             let m = init () |> send [ SetMeasure 1 ]
             Expect.equal (View.keyboard (Some "grid") m) 0 "no cell is selected"
@@ -893,6 +911,20 @@ let private click (app: WorkbenchApp) (window: Vec2) (id: string) =
 
 let workbench =
     testList "Workbench" [
+        testCase "a finger screen has rows for a thumb in every ledger, and a later touch moves nothing" <| fun () ->
+            let app = newApp ()
+            let rows () = app.Model.Books |> List.map (fun b -> (Model.mainFrame b.Ledger).Metrics.RowHeight)
+            app.Dispatch(Pick "p2")
+            app.Finger true
+            app.Dispatch(Pick "p3")
+            app.Finger false
+            Expect.equal (rows ()) [ 44.0f; 44.0f ] "the open book and the later one, and after a mouse too"
+            let mouse = newApp ()
+            mouse.Finger false
+            mouse.Dispatch(Pick "p2")
+            mouse.Finger true
+            Expect.equal (mouse.Model.Books |> List.map (fun b -> (Model.mainFrame b.Ledger).Metrics.RowHeight)) [ Grid.metrics.RowHeight ] "a desk stays a desk"
+
         testCase "when a finger starts to write is the setting of every ledger, of one that is opened later too" <| fun () ->
             let app = newApp ()
             let settings () = app.Model.Books |> List.map (fun b -> b.Ledger.TypeOn)

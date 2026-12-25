@@ -48,6 +48,8 @@ type Workbench =
       BookSize: Vec2
       /// the setting of every ledger, of those that are opened later too
       TypeOn: TypeOn
+      /// whether the screen's own pointer is a finger, as the host first said it: the ledgers are told, those that are opened later too
+      Thumb: bool voption
       Shift: bool }
 
 type WbMsg =
@@ -146,6 +148,7 @@ module Workbench =
           Notice = ""
           BookSize = bookSize Theme.dark (Vec2.create 1280.0f 800.0f)
           TypeOn = TypeOn.FirstTap
+          Thumb = ValueNone
           Shift = false }
 
     let isOpen (wb: Workbench) (id: string) : bool = List.contains id wb.Opened
@@ -203,7 +206,8 @@ module Workbench =
     let private openBook (clock: unit -> float) (wb: Workbench) (e: Entry) : Workbench =
         if (book wb e.Id).IsSome then wb
         else
-            let ledger = [ Resize wb.BookSize; SetTypeOn wb.TypeOn ] |> List.fold (update1 clock) (fst (Model.initWith e.Lines e.Seed clock))
+            let pointer = wb.Thumb |> ValueOption.toList |> List.map (UiMsg.Finger >> UiMsg)
+            let ledger = [ Resize wb.BookSize; SetTypeOn wb.TypeOn ] @ pointer |> List.fold (update1 clock) (fst (Model.initWith e.Lines e.Seed clock))
             { wb with Books = wb.Books @ [ { Project = e.Id; Ledger = ledger } ] }
 
     /// A saved workbench taken up: the tree, the groups that are open, the books (made as they are when a project is opened, so that their plans can come after) and the one on show.  A workbench
@@ -331,6 +335,8 @@ module Workbench =
     let rec update (clock: unit -> float) (wb: Workbench) (msg: WbMsg) : Workbench =
         match msg with
         | Gui(UiMsg.Shift v) -> { wb with Shift = v }
+        | Gui(UiMsg.Finger f) when wb.Thumb.IsNone ->
+            { wb with Thumb = ValueSome f; Books = wb.Books |> List.map (fun b -> { b with Ledger = update1 clock b.Ledger (UiMsg(UiMsg.Finger f)) }) }
         | Gui _ -> wb
         | Fit(window, size) ->
             if same size wb.BookSize && same window wb.Window then wb

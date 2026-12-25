@@ -44,12 +44,27 @@ module View =
     let private caption (ui: Ui<Msg>) (x: float32) (y: float32) (text: string) : Scene =
         shift x (y + (ui.Theme.ControlHeight - ui.Theme.FontSize * 1.2f) * 0.5f) (Label.view ui Label.Muted text)
 
+    /// What a finger has no key for, beside the bar: keep or throw away what is being written (Enter, Escape); else take a step back or do it again (Ctrl+Z, Ctrl+Y), once there is one.
+    let private barTools (ui: Ui<Msg>) (m: Model) : string * Toolbar.Entry list =
+        let key (k: string) () = ui.Send(Key k)
+        let steps = m.G.Timeline
+        if not (Ui.byFinger ui) then "", []
+        elif m.Editing.IsSome || m.Correcting.IsSome then
+            "edit", [ Toolbar.item "cancel" "Cancel" (icon Lucide.x) true (key "Escape"); Toolbar.item "keep" "Keep" (icon Lucide.check) true (key "Enter") ]
+        elif steps.CanUndo || steps.CanRedo then
+            "steps", [ Toolbar.item "undo" "Undo" (icon Lucide.undo2) steps.CanUndo (fun () -> ui.Send Undo); Toolbar.item "redo" "Redo" (icon Lucide.redo2) steps.CanRedo (fun () -> ui.Send Redo) ]
+        else "", []
+
     /// The bar above the table: the plan cell that is selected (an account in a month) and its text, which is what is being typed while it is written; or, in a tab of journal lines, the
     /// booked amount that is selected (or being corrected).  A cell that is neither says how to get to one.
     let private formulaBar (ui: Ui<Msg>) (m: Model) (x: float32) (y: float32) (w: float32) : Scene =
         let th = ui.Theme
         let h = th.ControlHeight
-        let nameW = min 300.0f (w * 0.42f)
+        let toolsId, tools = barTools ui m
+        let toolsW = if tools.IsEmpty then 0.0f else Toolbar.width ui tools + th.Gap
+        let w = w - toolsW
+        // while a finger writes, the text has the whole bar: the cell and its headers in the table say which one it is
+        let nameW = if toolsId = "edit" && w < 400.0f then 0.0f else min 300.0f (w * 0.42f)
         let lineName (line: int) : string = Model.Lines.reference line + " · Actual"
         // a line that was corrected says what the ledger had
         let lineText (line: int) : string =
@@ -68,13 +83,25 @@ module View =
                     | Some line -> "Ledger line ", lineName line, lineText line, false
                     | None -> "", "", "", false
         let ty = (h - th.FontSize * 1.2f) * 0.5f
-        // how to get to a cell that can be written: in full, or in a few words where the bar is short
+        // how to get to a cell that can be written: in full, or in a few words where the bar is short.  A finger is told of taps, not of keys
+        let finger = Ui.byFinger ui
+        let lineTab = m.Details.Length > 0 && m.Tab <> "pivot" && m.Tab <> "history"
         let long, short =
             if Pivots.all.[m.Pivot].RowDim = Ledger.Centres || Pivots.all.[m.Pivot].ColDim = Ledger.Centres then "The plan is written on a table of accounts and months.", "Plan on accounts by months."
-            elif m.Tab = "charts" then "Press a part of a chart to see its journal lines.", "Press a chart for its lines."
-            elif m.Details.Length > 0 && m.Tab <> "pivot" && m.Tab <> "history" then "Select the Actual amount of a line: F2 or type to correct it, Delete to take the correction back, Ctrl+Z to undo.", "Pick an Actual amount to correct it."
-            elif m.Measure <> 1 then "Choose the Budget measure, select a month of an account, then F2 or type to plan it.", "Choose Budget to plan a month."
-            else "Select a month of an account: F2 or type to plan it, Delete to empty it, Ctrl+Z to undo.", "Select a month to plan it."
+            elif m.Tab = "charts" then
+                if finger then "Tap a part of a chart to see its journal lines.", "Tap a chart for its lines."
+                else "Press a part of a chart to see its journal lines.", "Press a chart for its lines."
+            elif lineTab then
+                if finger then "Tap the Actual amount of a line to correct it.", "Tap an Actual amount."
+                else "Select the Actual amount of a line: F2 or type to correct it, Delete to take the correction back, Ctrl+Z to undo.", "Pick an Actual amount to correct it."
+            elif m.Measure <> 1 then
+                if finger then "Tap Budget to plan a month.", "Tap Budget to plan."
+                else "Choose the Budget measure, select a month of an account, then F2 or type to plan it.", "Choose Budget to plan a month."
+            elif not finger then "Select a month of an account: F2 or type to plan it, Delete to empty it, Ctrl+Z to undo.", "Select a month to plan it."
+            // a total was tapped: the months are further down
+            elif m.Main.Selected.IsSome then "Open rows and columns with › down to a single month.", "Open › down to one month."
+            elif m.TypeOn = TypeOn.SecondTap then "Tap a month of an account, then tap it again to write.", "Tap a month twice to plan."
+            else "Tap a month of an account to plan it.", "Tap a month to plan it."
         let hint = if Ui.textWidth ui th.FontSize long <= w - 24.0f then long else short
         let body =
             if name = "" then shift 12.0f ty (Text(hint, Ui.textStyle ui th.FontSize th.TextMuted))
@@ -89,14 +116,19 @@ module View =
                                 { Value = b.Text; Placeholder = ""; Width = w - nameW - 16.0f; Height = h - 6.0f; Caret = b.Caret; Anchor = b.Anchor; Active = true })
                     | None ->
                         shift (nameW + 14.0f) ty (Clip(Rect.create 0.0f 0.0f (w - nameW - 28.0f) (th.FontSize * 1.4f), Text(shown, Ui.textStyle ui th.FontSize (if text <> "" then th.Text else th.TextMuted))))
-                Group [ shift 12.0f ty (Clip(Rect.create 0.0f 0.0f (nameW - 12.0f) (th.FontSize * 1.4f), Text(name, Ui.textStyle ui th.FontSize th.TextMuted)))
-                        rectangle { bounds (nameW + 4.0f) 6.0f 1.0f (h - 12.0f); fill th.Border }
-                        value ]
+                if nameW = 0.0f then value
+                else
+                    Group [ shift 12.0f ty (Clip(Rect.create 0.0f 0.0f (nameW - 12.0f) (th.FontSize * 1.4f), Text(Ui.ellipsis ui th.FontSize (nameW - 12.0f) name, Ui.textStyle ui th.FontSize th.TextMuted)))
+                            rectangle { bounds (nameW + 4.0f) 6.0f 1.0f (h - 12.0f); fill th.Border }
+                            value ]
         let edge = if editing then th.Focus else th.Control
-        shift x y
-            (Semantic(Semantics.create "formula-bar" Role.StaticText (kind + name + ": " + text),
-                      Group [ rectangle { bounds 0.0f 0.0f w h; radius th.Radius; fill th.Background; stroke edge (if editing then 2.0f else 1.0f) }
-                              Clip(Rect.create 0.0f 0.0f w h, body) ]))
+        let bar =
+            Semantic(Semantics.create "formula-bar" Role.StaticText (kind + name + ": " + text),
+                     Group [ rectangle { bounds 0.0f 0.0f w h; radius th.Radius; fill th.Background; stroke edge (if editing then 2.0f else 1.0f) }
+                             Clip(Rect.create 0.0f 0.0f w h, body) ])
+        Group [ shift x y bar
+                if not tools.IsEmpty then
+                    shift (x + w + th.Gap) (y + (h - Toolbar.toolSize ui) * 0.5f) (Toolbar.view ui toolsId (if toolsId = "edit" then "What is written" else "Steps") tools) ]
 
     /// The cell that is being written, drawn over its cell in the table: the text, a caret and a selection, at the size of the cell.  It is the same line as in the bar above.
     let private cellEditor (ui: Ui<Msg>) (m: Model) (buf: TextBuf option) (name: string) : (float32 -> float32 -> Scene) option =
@@ -184,7 +216,7 @@ module View =
                       OnToggleCol = fun i -> ui.Send(ToggleCol i)
                       OnOpen = fun r c -> if tapWrites ui m && (Model.Plan.selected m).IsSome then write ui else ui.Send(OpenCell(r, c)) })
 
-    /// The line under the table.  What was measured of the table is left out where the whole line would not fit.
+    /// The line under the table.  What was measured of the table is left out where the whole line would not fit, and for a finger.
     let private status (ui: Ui<Msg>) (m: Model) (width: float32) : string =
         let p = Pivots.all.[m.Pivot]
         let parts =
@@ -197,13 +229,21 @@ module View =
               true, (match m.LastRecalc with
                      | Some r ->
                          r.Cell + ": " + Format.count (int64 r.Changed) + (if r.Changed = 1 then " cell changed" else " cells changed")
-                         + " (ran " + Format.count (int64 r.Ran) + " of " + Format.count (int64 r.Reached) + " reached)"
+                         // what the engine did for it is for someone at a desk who measures it
+                         + (if Ui.byFinger ui then "" else " (ran " + Format.count (int64 r.Ran) + " of " + Format.count (int64 r.Reached) + " reached)")
                      | None -> "") ]
             |> List.filter (fun (_, text) -> text <> "")
         let line (of' : (bool * string) list) = of' |> List.map snd |> String.concat "  ·  "
         let all = line parts
         // the size of a caption
-        if Ui.textWidth ui (ui.Theme.FontSize - 2.0f) all <= width then all else line (List.filter fst parts)
+        let size = ui.Theme.FontSize - 2.0f
+        // where it does not fit, what matters least goes first: the count of the lines, then the count of the plan
+        let rec fitted (parts: (bool * string) list) =
+            match parts with
+            | _ :: (_ :: _ as rest) when Ui.textWidth ui size (line parts) > width -> fitted rest
+            | _ -> Ui.ellipsis ui size width (line parts)
+        // the times and the sizes of the engine are for a desk; a finger is told what happened to its plan
+        if not (Ui.byFinger ui) && Ui.textWidth ui size all <= width then all else fitted (List.filter fst parts)
 
     /// The rows above the tabs: the pivot, the measure, the formula bar; and what is drawn over everything below them (an open list).  Where the buttons fit they are side by side under
     /// their captions, as on a desk.  A narrower page has one control a row and no captions: the pivot in a list that drops down, with open all and fold all as two icons beside it,

@@ -307,8 +307,27 @@ try {
   await plan.tap(122, 115);                                                              // Budget, open all, and across to a month
   await plan.tap(plan.width - 16 - 68, 71);
   for (let i = 0; i < 2; i++) await plan.swipe([340, 400], [172, 400]);
-  await writes(plan, 300, 354, 'a cell of the plan', 'planEditing');
+  await writes(plan, 300, 410, 'a cell of the plan', 'planEditing');        // rows of a phone: 44 px
   check('and what is typed is in the plan', (await plan.held('planCells')) === 1, String(await plan.held('planCells')));
+  // what a finger has no key for is a button beside the bar: undo and redo after a step, cancel and keep while writing
+  const first = [plan.width - 16 - 68, 159], second = [plan.width - 16 - 22, 159];
+  if (shot) await plan.page.screenshot({ path: `${shot}/grid-phone-written.png` });
+  await plan.tap(...first);
+  check('the undo button takes the step back', (await plan.held('planCells')) === 0, String(await plan.held('planCells')));
+  await plan.tap(...second);
+  check('and the redo button does it again', (await plan.held('planCells')) === 1, String(await plan.held('planCells')));
+  await plan.tap(300, 410);
+  await plan.tap(300, 410);
+  await plan.page.keyboard.type('99');
+  await plan.page.waitForTimeout(300);
+  if (shot) await plan.page.screenshot({ path: `${shot}/grid-phone-writing.png` });
+  const steps = await plan.held('planSteps');
+  await plan.tap(...first);
+  check('the cancel button throws away what is being written, and the keyboard closes', !(await plan.held('planEditing')) && !(await plan.typing()) && (await plan.held('planSteps')) === steps, `${await plan.held('planEditing')} ${await plan.typing()}`);
+  await plan.tap(300, 410);                                                             // the cell is still the selected one: one tap writes it
+  await plan.page.keyboard.type('34');
+  await plan.tap(...second);
+  check('and the keep button keeps it', !(await plan.held('planEditing')) && (await plan.held('planSteps')) === steps + 1, `${await plan.held('planSteps')} ${steps}`);
   await plan.context.close();
   const lines = await later();
   for (let i = 0; i < 2; i++) await lines.tap(lines.width - 16 - 68, 224 + 32 + 14);     // the total's lines: the second tap on a sum still opens them
