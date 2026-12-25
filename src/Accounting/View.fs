@@ -13,8 +13,19 @@ open FSharp.Graphics.Figures
 
 module View =
 
+    // not opened: a path command of the icons is called `Close`, as a message of the page is
+    module Lucide = FSharp.Wasm.Icons.Lucide
+
     /// The countries under the cost centres, read once.
     let private world = lazy (World.inhabited ())
+
+    /// The theme of a window: a phone is touched.
+    let themeFor (window: Vec2) : Theme = if Shell.isCompact window then Theme.touch Theme.dark else Theme.dark
+
+    /// An icon of a tool.
+    let icon (g: FSharp.Wasm.Icons.Icon) : Color -> Scene = fun c -> FSharp.Graphics.Icons.IconScene.view Toolbar.iconSize c g
+
+    let private buttonWidth (ui: Ui<Msg>) (text: string) : float32 = ui.Theme.PadX * 2.0f + Ui.textWidth ui ui.Theme.FontSize text
 
     /// A row of buttons from `x`, each as wide as its text; the one that is chosen is the filled one.
     let private buttons (ui: Ui<Msg>) (x: float32) (y: float32) (items: (string * string * bool * (unit -> unit)) list) : Scene =
@@ -23,8 +34,12 @@ module View =
             items
             |> List.fold (fun (at, acc) (id, text, chosen, onClick) ->
                 let b = Button.view ui id { Button.make text onClick with Variant = (if chosen then Button.Primary else Button.Secondary) }
-                (at + th.PadX * 2.0f + Ui.textWidth ui th.FontSize text + th.Gap, shift at y b :: acc)) (x, [])
+                (at + buttonWidth ui text + th.Gap, shift at y b :: acc)) (x, [])
         Group(List.rev placed)
+
+    /// What a row of `buttons` takes, the gaps between them included.
+    let private buttonsWidth (ui: Ui<Msg>) (items: (string * string * bool * (unit -> unit)) list) : float32 =
+        (items |> List.sumBy (fun (_, text, _, _) -> buttonWidth ui text + ui.Theme.Gap)) - ui.Theme.Gap
 
     let private caption (ui: Ui<Msg>) (x: float32) (y: float32) (text: string) : Scene =
         shift x (y + (ui.Theme.ControlHeight - ui.Theme.FontSize * 1.2f) * 0.5f) (Label.view ui Label.Muted text)
@@ -53,12 +68,14 @@ module View =
                     | Some line -> "Ledger line ", lineName line, lineText line, false
                     | None -> "", "", "", false
         let ty = (h - th.FontSize * 1.2f) * 0.5f
-        let hint =
-            if Pivots.all.[m.Pivot].RowDim = Ledger.Centres || Pivots.all.[m.Pivot].ColDim = Ledger.Centres then "The plan is written on a table of accounts and months."
-            elif m.Tab = "charts" then "Press a part of a chart to see its journal lines."
-            elif m.Details.Length > 0 && m.Tab <> "pivot" && m.Tab <> "history" then "Select the Actual amount of a line: F2 or type to correct it, Delete to take the correction back, Ctrl+Z to undo."
-            elif m.Measure <> 1 then "Choose the Budget measure, select a month of an account, then F2 or type to plan it."
-            else "Select a month of an account: F2 or type to plan it, Delete to empty it, Ctrl+Z to undo."
+        // how to get to a cell that can be written: in full, or in a few words where the bar is short
+        let long, short =
+            if Pivots.all.[m.Pivot].RowDim = Ledger.Centres || Pivots.all.[m.Pivot].ColDim = Ledger.Centres then "The plan is written on a table of accounts and months.", "Plan on accounts by months."
+            elif m.Tab = "charts" then "Press a part of a chart to see its journal lines.", "Press a chart for its lines."
+            elif m.Details.Length > 0 && m.Tab <> "pivot" && m.Tab <> "history" then "Select the Actual amount of a line: F2 or type to correct it, Delete to take the correction back, Ctrl+Z to undo.", "Pick an Actual amount to correct it."
+            elif m.Measure <> 1 then "Choose the Budget measure, select a month of an account, then F2 or type to plan it.", "Choose Budget to plan a month."
+            else "Select a month of an account: F2 or type to plan it, Delete to empty it, Ctrl+Z to undo.", "Select a month to plan it."
+        let hint = if Ui.textWidth ui th.FontSize long <= w - 24.0f then long else short
         let body =
             if name = "" then shift 12.0f ty (Text(hint, Ui.textStyle ui th.FontSize th.TextMuted))
             else
@@ -72,7 +89,7 @@ module View =
                                 { Value = b.Text; Placeholder = ""; Width = w - nameW - 16.0f; Height = h - 6.0f; Caret = b.Caret; Anchor = b.Anchor; Active = true })
                     | None ->
                         shift (nameW + 14.0f) ty (Clip(Rect.create 0.0f 0.0f (w - nameW - 28.0f) (th.FontSize * 1.4f), Text(shown, Ui.textStyle ui th.FontSize (if text <> "" then th.Text else th.TextMuted))))
-                Group [ shift 12.0f ty (Text(name, Ui.textStyle ui th.FontSize th.TextMuted))
+                Group [ shift 12.0f ty (Clip(Rect.create 0.0f 0.0f (nameW - 12.0f) (th.FontSize * 1.4f), Text(name, Ui.textStyle ui th.FontSize th.TextMuted)))
                         rectangle { bounds (nameW + 4.0f) 6.0f 1.0f (h - 12.0f); fill th.Border }
                         value ]
         let edge = if editing then th.Focus else th.Control
@@ -116,7 +133,8 @@ module View =
         let year, yearW = choice "year" "Year" m.Year (fun i -> ui.Send(ShowYear i)) Report.years
         // side by side where there is room, one below the other on a narrow page
         let beside = whichW + th.Gap + yearW <= w
-        let row = th.ControlHeight + th.Gap
+        // under a finger what is hit is higher than what is drawn: the rows keep that apart
+        let row = max th.ControlHeight th.Target + th.Gap
         let top = if beside then row else 2.0f * row
         Group [ which
                 (if beside then shift (whichW + th.Gap) 0.0f year else shift 0.0f row year)
@@ -158,18 +176,66 @@ module View =
                       OnToggleCol = fun i -> ui.Send(ToggleCol i)
                       OnOpen = fun r c -> ui.Send(OpenCell(r, c)) })
 
-    let private status (m: Model) : string =
+    /// The line under the table.  What was measured of the table is left out where the whole line would not fit.
+    let private status (ui: Ui<Msg>) (m: Model) (width: float32) : string =
         let p = Pivots.all.[m.Pivot]
-        Format.count (int64 m.Facts.Count) + " journal lines  ·  " + p.Title + " built in " + Format.millis m.CubeMs + " ms  ·  "
-        + Format.count (int64 m.Cube.RowTree.Leaves) + " × " + Format.count (int64 m.Cube.ColTree.Leaves) + " leaves  ·  "
-        + Format.count (int64 m.Rows.Length) + " × " + Format.count (int64 m.Cols.Length) + " shown"
-        + (if Planning.count m.G = 0 then "" else "  ·  plan: " + Format.count (int64 (Planning.count m.G)) + (if Planning.count m.G = 1 then " cell, " else " cells, ") + Format.count (int64 m.Steps) + (if m.Steps = 1 then " step" else " steps"))
-        + (if m.Notice = "" then "" else "  ·  " + m.Notice)
-        + (match m.LastRecalc with
-           | Some r ->
-               "  ·  " + r.Cell + ": " + Format.count (int64 r.Changed) + (if r.Changed = 1 then " cell changed" else " cells changed")
-               + " (ran " + Format.count (int64 r.Ran) + " of " + Format.count (int64 r.Reached) + " reached)"
-           | None -> "")
+        let parts =
+            [ true, Format.count (int64 m.Facts.Count) + " journal lines"
+              false, p.Title + " built in " + Format.millis m.CubeMs + " ms"
+              false, Format.count (int64 m.Cube.RowTree.Leaves) + " × " + Format.count (int64 m.Cube.ColTree.Leaves) + " leaves"
+              false, Format.count (int64 m.Rows.Length) + " × " + Format.count (int64 m.Cols.Length) + " shown"
+              true, (if Planning.count m.G = 0 then "" else "plan: " + Format.count (int64 (Planning.count m.G)) + (if Planning.count m.G = 1 then " cell, " else " cells, ") + Format.count (int64 m.Steps) + (if m.Steps = 1 then " step" else " steps"))
+              true, m.Notice
+              true, (match m.LastRecalc with
+                     | Some r ->
+                         r.Cell + ": " + Format.count (int64 r.Changed) + (if r.Changed = 1 then " cell changed" else " cells changed")
+                         + " (ran " + Format.count (int64 r.Ran) + " of " + Format.count (int64 r.Reached) + " reached)"
+                     | None -> "") ]
+            |> List.filter (fun (_, text) -> text <> "")
+        let line (of' : (bool * string) list) = of' |> List.map snd |> String.concat "  ·  "
+        let all = line parts
+        // the size of a caption
+        if Ui.textWidth ui (ui.Theme.FontSize - 2.0f) all <= width then all else line (List.filter fst parts)
+
+    /// The rows above the tabs: the pivot, the measure, the formula bar; and what is drawn over everything below them (an open list).  Where the buttons fit they are side by side under
+    /// their captions, as on a desk.  A narrower page has one control a row and no captions: the pivot in a list that drops down, with open all and fold all as two icons beside it,
+    /// and the measures in one frame.
+    let private controls (ui: Ui<Msg>) (m: Model) (width: float32) : Scene * Scene =
+        let th = ui.Theme
+        let pad = Layout.pad
+        let left = pad + 64.0f
+        let pivots =
+            Pivots.all |> Array.mapi (fun i p -> ("pivot" + string i, p.Title, (i = m.Pivot), (fun () -> ui.Send(SetPivot i)))) |> List.ofArray
+        let measures =
+            [ for i in 0 .. Model.measureCount - 1 -> ("measure" + string i, Model.measureName i, (i = m.Measure), (fun () -> ui.Send(SetMeasure i))) ]
+        let folds = [ "fold-open", "Open all", Lucide.chevronsUpDown, true; "fold-close", "Fold all", Lucide.chevronsDownUp, false ]
+        let foldButtons = folds |> List.map (fun (id, text, _, openAll) -> (id, text, false, (fun () -> ui.Send(Fold openAll))))
+        let foldW = buttonsWidth ui foldButtons
+        if left + buttonsWidth ui pivots <= width - pad && left + buttonsWidth ui measures + th.Gap + foldW <= width - pad then
+            Group [ caption ui pad Layout.pivotsY "Pivot"
+                    buttons ui left Layout.pivotsY pivots
+                    caption ui pad Layout.measuresY "Measure"
+                    buttons ui left Layout.measuresY measures
+                    buttons ui (width - pad - foldW) Layout.measuresY foldButtons
+                    caption ui pad Layout.formulaY "Plan"
+                    formulaBar ui m left Layout.formulaY (width - 2.0f * pad - 64.0f) ],
+            Empty
+        else
+            let tools = folds |> List.map (fun (id, text, g, openAll) -> Toolbar.item id text (icon g) true (fun () -> ui.Send(Fold openAll)))
+            let toolsW = Toolbar.width ui tools
+            let measured (name: int -> string) =
+                Segmented.view ui "measure" "Measure" [ for i in 0 .. Model.measureCount - 1 -> { Segmented.Text = name i; Chosen = (i = m.Measure); Choose = fun () -> ui.Send(SetMeasure i) } ]
+            let measure =
+                let full, fullW = measured Model.measureName
+                if fullW <= width - 2.0f * pad then full else fst (measured Model.measureShort)
+            let list =
+                Dropdown.viewNamed ui "pivot" "Pivot"
+                    { Options = [ for p in Pivots.all -> p.Title ]; Selected = m.Pivot; Open = m.PivotMenu; Width = width - 2.0f * pad - toolsW - th.Gap
+                      OnToggle = (fun () -> ui.Send TogglePivots); OnSelect = fun i -> ui.Send(SetPivot i) }
+            Group [ shift (width - pad - toolsW) (Layout.pivotsY + (th.ControlHeight - Toolbar.toolSize ui) * 0.5f) (Toolbar.view ui "folds" "Rows and columns" tools)
+                    shift pad Layout.measuresY measure
+                    formulaBar ui m pad Layout.formulaY (width - 2.0f * pad) ],
+            shift pad Layout.pivotsY list
 
     /// The ledger as a page of `size`, under the heading `title`: the page of the single-page grid, and of every book of the workbench.  It has no root of its own (the keys are the host's).
     let page (ui: Ui<Msg>) (title: string) (size: Vec2) (m: Model) : Scene =
@@ -178,30 +244,20 @@ module View =
         // `size` is an operation of the builders below
         let width, height = size.X, size.Y
         let r = Layout.gridRect size
-        let pivots =
-            Pivots.all |> Array.mapi (fun i p -> ("pivot" + string i, p.Title, (i = m.Pivot), (fun () -> ui.Send(SetPivot i)))) |> List.ofArray
-        let measures =
-            [ for i in 0 .. Model.measureCount - 1 -> ("measure" + string i, Model.measureName i, (i = m.Measure), (fun () -> ui.Send(SetMeasure i))) ]
-        let foldW = th.PadX * 2.0f + Ui.textWidth ui th.FontSize "Fold all" + th.PadX * 2.0f + Ui.textWidth ui th.FontSize "Open all" + th.Gap
         let tab (id: string) (title: string) (closable: bool) : Tabs.Tab = { Id = id; Title = title; Closable = closable }
         let tabs = tab "pivot" "Pivot" false :: tab "history" "History" false :: tab "charts" "Charts" false :: (m.Details |> List.map (fun d -> tab d.Id d.Title true))
         let strip =
             Tabs.viewNamed ui "tabs" "Tables"
                 { Tabs.make tabs m.Tab (fun id -> ui.Send(Select id)) with Width = r.W; OnClose = fun id -> ui.Send(Close id) }
+        let above, over = controls ui m width
         Group [
             rectangle { bounds 0.0f 0.0f width height; fill th.Background }
-            shift pad Layout.titleY (Label.view ui Label.Title title)
-            caption ui pad Layout.pivotsY "Pivot"
-            buttons ui (pad + 64.0f) Layout.pivotsY pivots
-            caption ui pad Layout.measuresY "Measure"
-            buttons ui (pad + 64.0f) Layout.measuresY measures
-            buttons ui (width - pad - foldW) Layout.measuresY
-                [ ("fold-open", "Open all", false, (fun () -> ui.Send(Fold true))); ("fold-close", "Fold all", false, (fun () -> ui.Send(Fold false))) ]
-            caption ui pad Layout.formulaY "Plan"
-            formulaBar ui m (pad + 64.0f) Layout.formulaY (width - 2.0f * pad - 64.0f)
+            shift pad Layout.titleY (Label.view ui Label.Title (Ui.ellipsis ui (th.FontSize + 10.0f) (width - 2.0f * pad) title))
+            above
             shift pad Layout.tabsY strip
             shift r.X r.Y (table ui m)
-            shift pad (height - Layout.statusH - 4.0f) (Label.view ui Label.Caption (status m))
+            shift pad (height - Layout.statusH - 4.0f) (Label.view ui Label.Caption (status ui m (width - 2.0f * pad)))
+            over
         ]
 
     /// The single-page grid: the page under its own heading, and the keys of the table.

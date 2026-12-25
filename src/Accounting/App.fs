@@ -11,7 +11,7 @@ module App =
           Lift = UiMsg
           Unlift = (function UiMsg u -> Some u | _ -> None)
           Focus = fun _ _ -> None
-          Theme = fun _ _ -> Theme.dark
+          Theme = fun size _ -> View.themeFor size
           Fit = fun size m -> if size.X <> m.Viewport.X || size.Y <> m.Viewport.Y then Some(Resize size) else None
           View = fun ui size m -> View.view ui size m }
 

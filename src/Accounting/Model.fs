@@ -79,6 +79,8 @@ type Model =
       Year: int
       /// where the pointer is over the chart (local to it)
       ChartPointer: Vec2 option
+      /// the list of pivots is open (a page too narrow for their buttons has them in a list)
+      PivotMenu: bool
       /// the costs of the cost centres for the map, with the version of the ledger's corrections they were built from
       Costs: (int * Cube) option
       Viewport: Vec2
@@ -92,6 +94,7 @@ type Msg =
     | UiMsg of UiMsg
     | Resize of Vec2
     | SetPivot of int
+    | TogglePivots
     | SetMeasure of int
     /// a row or a column that is a total, by its place among the lines that are shown: open it or fold it
     | ToggleRow of int
@@ -135,6 +138,10 @@ module Layout =
     let statusH = 30.0f
 
     /// Where the table is, for a canvas of `viewport`.
+    /// A table with its row header no wider than leaves room for one column beside it, so that a narrow page shows figures and not only their names.
+    let fit (metrics: Grid.Metrics) (width: float32) : Grid.Metrics =
+        { metrics with HeaderWidth = min metrics.HeaderWidth (max 120.0f (width - metrics.ColWidth)) }
+
     let gridRect (viewport: Vec2) : Rect =
         let y = tabsY + 38.0f
         Rect.create pad y (max 200.0f (viewport.X - 2.0f * pad)) (max 120.0f (viewport.Y - y - statusH - pad))
@@ -154,6 +161,8 @@ module Model =
 
     let private measureNames = [| "Actual"; "Budget"; "Variance"; "Variance %" |]
     let measureName (i: int) : string = measureNames.[i]
+    /// The name where there is little room.
+    let measureShort (i: int) : string = [| "Actual"; "Budget"; "Var."; "Var. %" |].[i]
     let measureCount = measureNames.Length
 
     /// Open as far as the levels given: the total and the first `levels` levels.
@@ -165,16 +174,16 @@ module Model =
 
     let mainFrame (m: Model) : Grid.Frame =
         let r = Layout.gridRect m.Viewport
-        { Rows = m.Rows.Length; Cols = m.Cols.Length; Width = r.W; Height = r.H; Metrics = Layout.mainMetrics }
+        { Rows = m.Rows.Length; Cols = m.Cols.Length; Width = r.W; Height = r.H; Metrics = Layout.fit Layout.mainMetrics r.W }
 
     /// The steps on the tape, the newest first.
     let historyFrame (m: Model) : Grid.Frame =
         let r = Layout.gridRect m.Viewport
-        { Rows = m.Steps; Cols = Layout.historyColumns.Length; Width = r.W; Height = r.H; Metrics = Layout.historyMetrics }
+        { Rows = m.Steps; Cols = Layout.historyColumns.Length; Width = r.W; Height = r.H; Metrics = Layout.fit Layout.historyMetrics r.W }
 
     let detailFrame (m: Model) (d: Detail) : Grid.Frame =
         let r = Layout.gridRect m.Viewport
-        { Rows = d.Entries.Length; Cols = Layout.detailColumns.Length; Width = r.W; Height = r.H; Metrics = Layout.detailMetrics }
+        { Rows = d.Entries.Length; Cols = Layout.detailColumns.Length; Width = r.W; Height = r.H; Metrics = Layout.fit Layout.detailMetrics r.W }
 
     let private nodeLabel (tree: Hierarchy) (id: int) : string = if id = 0 then "Total" else tree.Nodes.[id].Label
 
@@ -339,6 +348,7 @@ module Model =
               Chart = Flow
               Year = 0
               ChartPointer = None
+              PivotMenu = false
               Costs = None
               Viewport = Vec2.create 1280.0f 800.0f
               Shift = false
@@ -664,8 +674,15 @@ module Model =
 
     /// The program's step.  `clock` reads milliseconds: a turn of the table is timed (it builds the cube again, one pass over the lines).
     let update (clock: unit -> float) (m: Model) (msg: Msg) : Model * Cmd<Msg> =
+        // whatever else is done closes the list of pivots
+        let m =
+            match msg with
+            | TogglePivots | UiMsg _ | Resize _ | ChartPointer _ -> m
+            | _ when m.PivotMenu -> { m with PivotMenu = false }
+            | _ -> m
         let next =
             match msg with
+            | TogglePivots -> { m with PivotMenu = not m.PivotMenu }
             | UiMsg(UiMsg.Shift v) -> { m with Shift = v }
             | UiMsg _ -> m
             | Resize size -> fit { m with Viewport = size }

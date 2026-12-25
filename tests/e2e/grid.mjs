@@ -243,6 +243,33 @@ try {
   const tabsBefore = await ex('tabCount');
   await choose(968, 427);                                                                // the dot of Tokyo
   check('a press on a place opens its journal lines in a tab', (await ex('tabCount')) === tabsBefore + 1 && (await ex('activeTab')) === tabsBefore, `${await ex('tabCount')} ${await ex('activeTab')}`);
+  // a phone: a finger, 390 px.  A swipe moves the table (a mouse would have selected a range), the pivot is chosen from a list, and fold all is an icon beside it
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const small = await phone.newPage();
+  small.on('pageerror', (e) => errors.push(e.message));
+  await small.goto(`${base}/web/`);
+  await small.waitForFunction(() => window.__module?.exports?.lines, null, { timeout: 90000 });
+  await small.waitForTimeout(600);
+  await small.locator('#gfx').scrollIntoViewIfNeeded();
+  const screen = await small.locator('#gfx').boundingBox();
+  const held = (name) => small.evaluate((n) => window.__module.exports[n](), name);
+  const tap = async (x, y) => { await small.touchscreen.tap(screen.x + x, screen.y + y); await small.waitForTimeout(300); };
+  const cdp = await phone.newCDPSession(small);
+  const finger = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y]) => ({ x: screen.x + x, y: screen.y + y })) });
+  await finger('touchStart', [250, 560]);
+  for (let y = 535; y >= 360; y -= 25) await finger('touchMove', [250, y]);
+  await finger('touchEnd');
+  await small.waitForTimeout(300);
+  // the swipe is longer than what the table has left to show: it stops at its end
+  check('on a phone a swipe scrolls the table and selects nothing', (await held('offsetY')) > 100 && (await held('selectedRow')) === -1, `${await held('offsetY')} ${await held('selectedRow')}`);
+  await tap(100, 71);                                                                    // the list of pivots, then its second row (rows of 44 px)
+  await tap(100, 54 + 34 + 4 + 4 + 44 + 22);
+  check('the pivot is chosen from the list', (await held('pivot')) === 1, String(await held('pivot')));
+  const open = await held('rowsShown');
+  await tap(screen.width - 16 - 22, 71);
+  check('and fold all folds the table to its total', (await held('rowsShown')) < open, `${open} ${await held('rowsShown')}`);
+  if (shot) await small.screenshot({ path: `${shot}/grid-phone.png` });
+  await phone.close();
   check('no errors in the page console', errors.length === 0, errors.join(' | '));
 } finally { await browser.close(); server.close(); }
 const failed = failures();

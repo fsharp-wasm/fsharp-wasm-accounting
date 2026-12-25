@@ -592,6 +592,36 @@ let charts =
             let which, year = boundsOf "Chart", boundsOf "Year"
             Expect.isTrue (year.Y >= which.Y + which.H) "below"
             Expect.isTrue (which.X + which.W <= window.X && year.X + year.W <= window.X) "inside the window"
+        testCase "a narrow page has its pivot in a list and its measures in one frame, inside the window" <| fun () ->
+            let app = App.create TextEngine.approximate 1000 clock
+            let window = Vec2.create 390.0f 800.0f
+            let shown () =
+                SemanticTree.collect (Resolve.resolve TextEngine.approximate 10000.0f (app.Build(0.0f, window)))
+            let find (role: Role) (name: string) = shown () |> Array.find (fun n -> n.Info.Role = role && n.Info.Name = name)
+            let inside (n: SemanticNode) = n.Bounds.X >= 0.0f && n.Bounds.X + n.Bounds.W <= window.X
+            let pivots, measures = find Role.ComboBox "Pivot", find Role.TabList "Measure"
+            let openAll, foldAll = find Role.Button "Open all", find Role.Button "Fold all"
+            Expect.isTrue (List.forall inside [ pivots; measures; openAll; foldAll ]) "nothing runs out of the window"
+            Expect.isTrue (pivots.Bounds.X + pivots.Bounds.W <= openAll.Bounds.X && openAll.Bounds.X + openAll.Bounds.W <= foldAll.Bounds.X) "side by side, not over each other"
+            pivots.Info.Act SemanticAction.Activate
+            Expect.isTrue app.Model.PivotMenu "the list is open"
+            (find Role.Option "Cost centres × Periods").Info.Act SemanticAction.Activate
+            Expect.equal (app.Model.Pivot, app.Model.PivotMenu) (1, false) "chosen, and closed"
+            app.Dispatch TogglePivots
+            app.Dispatch(SetMeasure 1)
+            Expect.isFalse app.Model.PivotMenu "anything else that is done closes it"
+        testCase "the narrowest phone has its measures under short names" <| fun () ->
+            let app = App.create TextEngine.approximate 1000 clock
+            let window = Vec2.create 320.0f 640.0f
+            let nodes = SemanticTree.collect (Resolve.resolve TextEngine.approximate 10000.0f (app.Build(0.0f, window)))
+            let measures = nodes |> Array.find (fun n -> n.Info.Role = Role.TabList && n.Info.Name = "Measure")
+            Expect.isTrue (measures.Bounds.X + measures.Bounds.W <= window.X) "inside the window"
+            Expect.isTrue (nodes |> Array.exists (fun n -> n.Info.Role = Role.Tab && n.Info.Name = "Var. %")) "the variance in per cent"
+        testCase "the table of a narrow page keeps a column beside its row header" <| fun () ->
+            let narrow = init () |> send [ Resize(Vec2.create 390.0f 800.0f) ]
+            let frame = Model.mainFrame narrow
+            Expect.isTrue (frame.Width - frame.Metrics.HeaderWidth >= frame.Metrics.ColWidth) "one column at the least"
+            Expect.equal (Model.mainFrame (init ())).Metrics Layout.mainMetrics "a wide page is as it was"
     ]
 
 // ── the ledger: the booked amount of a journal line, corrected in the tab of the lines ──

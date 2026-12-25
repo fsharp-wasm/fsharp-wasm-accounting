@@ -41,7 +41,7 @@ click on the project again shows it; closing a tab closes the book, not the proj
 - The tools above the tree work on what is selected: **New project**, **New group** (into the selected group, or beside the selected project), **Rename** (**F2**), **Delete** (**Delete**; it asks first, and **Escape** says no),
   and **Move up**, **Move down**, **Move into the group above**, **Move out of its group**. Every tool is on a toolbar, so Left, Right, Home and End walk them; each one that cannot work now is off.
 - A name that is asked for starts out selected: the first character typed replaces it. A name, a cell of the plan and a corrected amount are one kind of line of text (`TextBuf` of `FSharp.Wasm.Edit`): the arrows, **Home** and **End** move the caret, **Shift** extends a selection, **Ctrl** with the arrows, **Backspace** and **Delete** goes by word, **Ctrl+A** selects all, **Ctrl+C**, **Ctrl+X** and **Ctrl+V** use the clipboard (a paste into a selected cell that is not being written keeps it as one step of the plan), and a press or a drag in the text places the caret or selects. The cell that is written is drawn in its cell, and again in the bar above the table. The module hears text as text (an umlaut, `@` on a German keyboard), not as keys.
-- On a phone (a window narrower than 640 px) there is one pane at a time, the tree or the book, with a way back from the book; a target is as large as a finger (44 px).
+- On a phone (a window narrower than 640 px) there is one pane at a time, the tree or the book, with a way back from the book; a target is as large as a finger (44 px). The page of a ledger (the single page too) then has one control a row: the pivot in a list, the measures in one frame, open all and fold all as two icons; a finger drags the table, a tap does what a click does; tabs that do not fit move so that the one on show is in the middle. A page between 640 px and about 830 px has this layout too, without the touch theme.
 - The workspace is a value (`Workspace`: ids that are never used again, unique names among neighbours, the move of a group into itself refused) and the window is another (`Workbench`), so both are tested without a browser.
 
 ![The workbench: the tree of projects, the book of one of them in a tab](docs/images/accounting-workbench.png)
@@ -130,7 +130,8 @@ context answers every name with a stub; `FSharp.Graphics.Host.Window` refuses th
 
 - The ledger is made up (a seed makes the same million lines every time); nothing is read from a file or a server yet.
 - The workspace (the tree, the names, which books are open) is in the browser's memory and gone with the page; keeping it belongs to the offline data layer of the platform, which is not there yet.
-- The page of a ledger is laid out for a desktop: on a phone the pivot and measure buttons run past the width of the window and are clipped, as they are on the single page. The tree and the way between tree and book are made for it.
+- On a phone nothing can be written: a canvas opens no screen keyboard, so the plan and the corrections need a keyboard. A range of cells cannot be selected with a finger.
+- A touch screen wider than 640 px (a tablet) is taken for a desktop: a drag selects cells and the table cannot be moved by a finger. The host does not tell a module which kind of pointer it has.
 - The arrow keys walk the tree beyond the part that is on show without scrolling to the row.
 - Only the Budget measure of accounts by periods is written; a plan by cost centre (the cells are per account and month) is not there.
 - What a person did is kept (2026-12-24, `FSharp.Wasm.Store`): the plan of the single page as the log of its steps, and of the workbench its tree and its names, the books that are open and the one on show, and the plan of

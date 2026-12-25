@@ -111,7 +111,7 @@ module Workbench =
         if Shell.isCompact window then a.W else max 240.0f (min 336.0f (a.W * 0.4f))
 
     /// The theme of a window: a phone is touched.
-    let themeFor (window: Vec2) : Theme = if Shell.isCompact window then Theme.touch Theme.dark else Theme.dark
+    let themeFor (window: Vec2) : Theme = View.themeFor window
 
     /// What is above the page of a ledger: the strip of the books, and in a compact window the row that leads back to the tree.
     let private above (th: Theme) (window: Vec2) : float32 =
@@ -416,8 +416,6 @@ module Workbench =
 
     // ── view ───────────────────────────────────────────────────────────────
 
-    let private icon (g: Icon) : Color -> Scene = fun c -> IconScene.view Toolbar.iconSize c g
-
     let private clip (w: float32) (h: float32) (s: Scene) : Scene = Clip(Rect.create 0.0f 0.0f w h, s)
 
     /// The workspace as the nodes of the tree widget: a project says how many lines its books hold, a group how many projects are in it.
@@ -435,7 +433,7 @@ module Workbench =
     let private tools (ui: Ui<WbMsg>) (wb: Workbench) : Toolbar.Entry list * Toolbar.Entry list =
         let free = idle wb
         let on = free && (selected wb).IsSome
-        let tool (id: string) (label: string) (g: Icon) (enabled: bool) (msg: WbMsg) = Toolbar.item id label (icon g) enabled (fun () -> ui.Send msg)
+        let tool (id: string) (label: string) (g: Icon) (enabled: bool) (msg: WbMsg) = Toolbar.item id label (View.icon g) enabled (fun () -> ui.Send msg)
         [ tool "project" "New project" Lucide.filePlus free AddProject
           tool "group" "New group" Lucide.folderPlus free AddGroup
           Toolbar.Separator
@@ -553,7 +551,7 @@ module Workbench =
         let name = match Workspace.find wb.Space wb.Active with Some e -> e.Name | None -> ""
         Group [ rectangle { bounds 0.0f 0.0f w h; fill th.Surface }
                 rectangle { bounds 0.0f (h - 1.0f) w 1.0f; fill th.Border }
-                shift 4.0f ((h - side) * 0.5f) (Toolbar.view ui "wb/back" "Navigation" [ Toolbar.item "back" "Back to the projects" (icon Lucide.listTree) true (fun () -> ui.Send(Browse true)) ])
+                shift 4.0f ((h - side) * 0.5f) (Toolbar.view ui "wb/back" "Navigation" [ Toolbar.item "back" "Back to the projects" (View.icon Lucide.listTree) true (fun () -> ui.Send(Browse true)) ])
                 shift (side + 12.0f) ((h - th.FontSize * 1.2f) * 0.5f) (clip (w - side - 24.0f) (th.FontSize * 1.4f) (Text(name, Ui.textStyle ui th.FontSize th.Text))) ], h
 
     let private brand (ui: Ui<WbMsg>) : Scene =
