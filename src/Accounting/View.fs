@@ -53,7 +53,7 @@ module View =
         let lineName (line: int) : string = Model.Lines.reference line + " · Actual"
         // a line that was corrected says what the ledger had
         let lineText (line: int) : string =
-            Value.numberText m.Facts.Values.[0].[line] + (if Planning.isCorrected m.G line then "   (corrected; the ledger said " + Format.amount m.G.Original.[line] + ")" else "")
+            Format.editable m.Facts.Values.[0].[line] + (if Planning.isCorrected m.G line then "   (corrected; the ledger said " + Format.amount m.G.Original.[line] + ")" else "")
         // the line of text that is being written, when one is: the bar and the cell show the same one
         let buf = (match m.Editing, m.Correcting with Some e, _ -> Some e.Buf | None, Some c -> Some c.Buf | None, None -> None)
         let kind, name, text, editing =

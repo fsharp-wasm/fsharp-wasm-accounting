@@ -340,10 +340,22 @@ let plan =
         testCase "F2 opens a cell with what is in it: the ledger's budget as a number, or the text that was written" <| fun () ->
             let m0 = planModel () |> select 2 4
             let e0 = (m0 |> send [ Key "F2" ]).Editing.Value
-            Expect.equal e0.Text (Value.numberText (Cube.leaf m0.G.Base.Peek 1 2 4)) "the budget of the ledger"
+            Expect.equal e0.Text (Format.editable (Cube.leaf m0.G.Base.Peek 1 2 4)) "the budget of the ledger, in whole cents"
             Expect.equal (e0.Account, e0.Period) (2, 4) "the account and the month"
             let e1 = (m0 |> send [ BeginEdit(Some "=Actual*2"); CommitEdit; Key "F2" ]).Editing.Value
             Expect.equal e1.Text "=Actual*2" "the formula, not its value"
+        testCase "a sum of the ledger opens and copies in whole cents, and a cell kept as it was opened is no step" <| fun () ->
+            let m0 = planModel ()
+            // a cell whose float says more than cents
+            let account, period =
+                Seq.find (fun (a, p) -> (Value.numberText (Cube.leaf m0.G.Base.Peek 1 a p)).Split('.') |> Array.last |> String.length > 2)
+                    (seq { for a in 0 .. 9 do for p in 0 .. 11 -> a, p })
+            let selected = m0 |> select account period
+            let text = (selected |> send [ Key "F2" ]).Editing.Value.Text
+            Expect.isTrue (text.IndexOf '.' < 0 || text.Length - text.IndexOf '.' <= 3) "at most two decimals"
+            Expect.equal (Model.clipboardText selected) (Some text) "and copied as it is opened"
+            let kept = selected |> send [ Key "F2"; Key "Enter" ]
+            Expect.equal (kept.Editing, kept.Steps, Planning.source kept.G account period) (None, 0, "") "Enter on it writes nothing"
         testCase "a formula reads the ledger by name: Actual and Budget are the numbers of that account and month" <| fun () ->
             let m0 = planModel ()
             let m = m0 |> put 4 7 "=Actual*1.1" |> put 4 8 "=Budget+100"

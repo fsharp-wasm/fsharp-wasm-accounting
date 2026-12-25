@@ -420,10 +420,10 @@ module Model =
 
     // ── writing the plan: every step is a step on the tape of the graph ──
 
-    /// The text a cell starts with when it is opened for editing: what was written into it, or the budget of the ledger as a number.
+    /// The text a cell starts with when it is opened for editing: what was written into it, or the budget of the ledger in whole cents.
     let private startText (m: Model) (account: int) (period: int) : string =
         let written = Planning.source m.G account period
-        if written <> "" then written else Value.numberText (Cube.leaf m.G.Base.Peek 1 account period)
+        if written <> "" then written else Format.editable (Cube.leaf m.G.Base.Peek 1 account period)
 
     let private beginEdit (m: Model) (initial: string option) : Model =
         match Plan.selected m with
@@ -451,7 +451,8 @@ module Model =
         match m.Editing with
         | Some e ->
             let cell = Plan.cellName m e.Account e.Period
-            if Planning.source m.G e.Account e.Period = e.Text then { m with Editing = None }
+            // a cell that is kept as it was opened is no step: the budget of the ledger is not written over itself
+            if Planning.source m.G e.Account e.Period = e.Text || startText m e.Account e.Period = e.Text then { m with Editing = None }
             else
                 let label = cell + " = " + e.Text
                 logged (WriteCells(label, [ (e.Account, e.Period, e.Text) ])) { m with Editing = None } cell (Some (Planning.write m.G label e.Account e.Period e.Text))
@@ -488,7 +489,7 @@ module Model =
     let private plainText (m: Model) (r: int) (c: int) : string =
         match Plan.leafAt m r c with
         | Some(account, period) -> startText m account period
-        | None -> Value.numberText (Cube.value m.Cube m.Measure m.Rows.[r] m.Cols.[c])
+        | None -> Format.editable (Cube.value m.Cube m.Measure m.Rows.[r] m.Cols.[c])
 
     /// A range of the table as the text a spreadsheet copies: a line for every row, a tab between the cells.
     let private rangeText (m: Model) : string option =
@@ -521,7 +522,7 @@ module Model =
     // ── correcting the ledger: every correction of a booked amount is a step on the same tape ──
 
     /// What the ledger holds as the booked amount of a journal line now, as the text a correction starts with.
-    let private amountText (m: Model) (line: int) : string = Value.numberText m.Facts.Values.[0].[line]
+    let private amountText (m: Model) (line: int) : string = Format.editable m.Facts.Values.[0].[line]
 
     let private beginCorrection (m: Model) (initial: string option) : Model =
         match Lines.selected m with
