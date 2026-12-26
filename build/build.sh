@@ -24,7 +24,7 @@ mkdir -p "$OUT"
 cd "$ROOT"
 dotnet tool restore >/dev/null
 # the compiler wants the reference assemblies of the project references on disk
-dotnet build "$ROOT/src/Accounting/Accounting.fsproj" -c Release --nologo -v q >/dev/null
+dotnet build "$ROOT/src/Accounting/Accounting.fsproj" -c Release --nologo -v q
 
 compile() {   # <project directory> <module name>
   local project="$ROOT/src/$1"
