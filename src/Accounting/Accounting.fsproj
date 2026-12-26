@@ -23,20 +23,20 @@
     <Compile Include="Keep.fs" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="FSharp.Wasm.Data" />
-    <PackageReference Include="FSharp.Wasm.Edit" />
-    <PackageReference Include="FSharp.Wasm.Store" />
-    <PackageReference Include="FSharp.Wasm.Frame" />
-    <PackageReference Include="FSharp.Wasm.Formula" />
-    <PackageReference Include="FSharp.Wasm.Graph" />
-    <PackageReference Include="FSharp.Wasm.Live" />
-    <PackageReference Include="FSharp.Wasm.Icons" />
-    <PackageReference Include="FSharp.Graphics.Tea" />
-    <PackageReference Include="FSharp.Graphics.SceneDsl" />
-    <PackageReference Include="FSharp.Gui" />
-    <PackageReference Include="FSharp.Graphics.Icons" />
-    <PackageReference Include="FSharp.Gui.Charts" />
-    <PackageReference Include="FSharp.Graphics.Figures" />
-    <PackageReference Include="FSharp.Graphics.World" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Data/FSharp.Wasm.Data.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Edit/FSharp.Wasm.Edit.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Store/FSharp.Wasm.Store.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Frame/FSharp.Wasm.Frame.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Formula/FSharp.Wasm.Formula.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Graph/FSharp.Wasm.Graph.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Live/FSharp.Wasm.Live.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Icons/FSharp.Wasm.Icons.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Tea/FSharp.Graphics.Tea.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.SceneDsl/FSharp.Graphics.SceneDsl.fsproj" />
+    <ProjectReference Include="../../lib/gui/src/FSharp.Gui/FSharp.Gui.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Icons/FSharp.Graphics.Icons.fsproj" />
+    <ProjectReference Include="../../lib/gui/src/FSharp.Gui.Charts/FSharp.Gui.Charts.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Figures/FSharp.Graphics.Figures.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.World/FSharp.Graphics.World.fsproj" />
   </ItemGroup>
 </Project>

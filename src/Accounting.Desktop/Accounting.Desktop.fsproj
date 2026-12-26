@@ -10,6 +10,7 @@
     <AssemblyName>Accounting.Desktop</AssemblyName>
     <NuGetAudit>false</NuGetAudit>
     <NoWarn>$(NoWarn);NU1900;NETSDK1188</NoWarn>
+    <FSHARP_WASM_CORE_DIR Condition="'$(FSHARP_WASM_CORE_DIR)' == ''">$(MSBuildThisFileDirectory)../../lib/fsharp-wasm-core</FSHARP_WASM_CORE_DIR>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Session.fs" />
@@ -23,9 +24,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Accounting/Accounting.fsproj" />
-    <PackageReference Include="FSharp.Wasm.Store.Files" />
-    <PackageReference Include="FSharp.Graphics.Host" />
-    <PackageReference Include="FSharp.Graphics.Host.Window" />
-    <PackageReference Include="FSharp.Graphics.Render" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Store.Files/FSharp.Wasm.Store.Files.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Host/FSharp.Graphics.Host.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Host.Window/FSharp.Graphics.Host.Window.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Render/FSharp.Graphics.Render.fsproj" />
   </ItemGroup>
 </Project>

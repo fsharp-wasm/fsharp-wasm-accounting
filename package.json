@@ -10,7 +10,6 @@
     "test:e2e": "node tests/e2e/grid.mjs"
   },
   "devDependencies": {
-    "playwright": "1.59.1",
-    "@fsharp-wasm/runtime": "0.2.3-preview"
+    "playwright": "1.59.1"
   }
 }

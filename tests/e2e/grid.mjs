@@ -2,7 +2,7 @@
 // pointer, wheel and key events at canvas coordinates; what it holds is read from the counts the module exports, and what it shows from the canvas.
 //   bash build/build.sh && node tests/e2e/grid.mjs
 import { fileURLToPath } from 'node:url';
-import { serve, launch, checker } from '@fsharp-wasm/runtime/testing';
+import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
 
 const { server, base } = await serve(fileURLToPath(new URL('../..', import.meta.url)));
 const { check, failures } = checker();

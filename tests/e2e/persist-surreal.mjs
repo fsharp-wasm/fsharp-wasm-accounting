@@ -1,13 +1,13 @@
 // End-to-end: the compiled pages keep their documents in SurrealDB when the address says so (?store=surreal), from a real browser, over HTTP, into the real engine (the embedded engine of the
 // Node package of SurrealDB, behind the shim of fsharp-wasm-core: tools/surreal).  What is checked: the document is in the database and not in the browser's storage, a reload takes it from
 // there, a wrong token is told and nothing is written over what could not be read, and the workbench keeps its tree and the plan of a book there too.
-//   bash build/build.sh && node tests/e2e/persist-surreal.mjs          (the shim is taken from a checkout of fsharp-wasm-core: FSHARP_WASM_CORE_DIR, or the one beside)
+//   bash build/build.sh && node tests/e2e/persist-surreal.mjs          (needs `npm install` in lib/fsharp-wasm-core/tools/surreal once)
 import { fileURLToPath } from 'node:url';
 import { spawn, execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { serve, launch, checker } from '@fsharp-wasm/runtime/testing';
+import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
 
-const shimDir = `${process.env.FSHARP_WASM_CORE_DIR ?? fileURLToPath(new URL('../../../fsharp-wasm-core', import.meta.url))}/tools/surreal/`;
+const shimDir = fileURLToPath(new URL('../../lib/fsharp-wasm-core/tools/surreal/', import.meta.url));
 if (!existsSync(`${shimDir}node_modules/surrealdb`)) execSync('npm install --no-audit --no-fund', { cwd: shimDir, stdio: 'ignore' });
 const PORT = 8171, TOKEN = 'e2e-token', NS = 'e2e', DB = 'accounting';
 const shim = spawn('node', ['shim.mjs', String(PORT)], { cwd: shimDir, env: { ...process.env, SURREAL_TOKEN: TOKEN }, stdio: ['ignore', 'pipe', 'inherit'] });

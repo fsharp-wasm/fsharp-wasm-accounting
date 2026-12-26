@@ -2,7 +2,7 @@
 // a book that was closed gets its plan back when it is opened again, a project that is deleted takes its plan with it, and what cannot be read is told, kept and not written over.
 //   bash build/build.sh workbench && node tests/e2e/workbench-persist.mjs
 import { fileURLToPath } from 'node:url';
-import { serve, launch, checker } from '@fsharp-wasm/runtime/testing';
+import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
 
 const { server, base } = await serve(fileURLToPath(new URL('../..', import.meta.url)));
 const { check, failures } = checker();

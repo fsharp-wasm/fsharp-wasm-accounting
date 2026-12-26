@@ -5,7 +5,7 @@
 //      the scene, the cells, the crossing and the glue), so that the browser's share is told apart from ours
 // Numbers vary by some percent between runs and a lot between machines (this is a software-rendered headless Chromium): compare before and after on one machine.
 import { fileURLToPath } from 'node:url';
-import { serve, launch } from '@fsharp-wasm/runtime/testing';
+import { serve, launch } from '../../lib/runtime/tests/e2e/lib.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
