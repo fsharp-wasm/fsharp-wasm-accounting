@@ -46,8 +46,8 @@ type Workbench =
       Notice: string
       /// the size of the page of a ledger: what is left of the window beside the tree and under the strip of the books
       BookSize: Vec2
-      /// the setting of every ledger, of those that are opened later too
-      TypeOn: TypeOn
+      /// the settings of every ledger, of those that are opened later too
+      Settings: Settings
       /// whether the screen's own pointer is a finger, as the host first said it: the ledgers are told, those that are opened later too
       Thumb: bool voption
       Shift: bool }
@@ -87,8 +87,8 @@ type WbMsg =
     | Browse of bool
     /// a message of the ledger of a project
     | InBook of string * Msg
-    /// when a finger starts to write a cell: the host's setting
-    | WbTypeOn of TypeOn
+    /// what the host sets, for every ledger
+    | WbConfigure of Settings
     /// a key that the toolkit did not take, and whether the focus is in the explorer (the tree, its tools, the name that is typed)
     | WbKey of string * bool
     | WbText of string * bool
@@ -147,7 +147,7 @@ module Workbench =
           Window = Vec2.create 1280.0f 800.0f
           Notice = ""
           BookSize = bookSize Theme.dark (Vec2.create 1280.0f 800.0f)
-          TypeOn = TypeOn.FirstTap
+          Settings = Settings.standard
           Thumb = ValueNone
           Shift = false }
 
@@ -207,7 +207,7 @@ module Workbench =
         if (book wb e.Id).IsSome then wb
         else
             let pointer = wb.Thumb |> ValueOption.toList |> List.map (UiMsg.Finger >> UiMsg)
-            let ledger = [ Resize wb.BookSize; SetTypeOn wb.TypeOn ] @ pointer |> List.fold (update1 clock) (fst (Model.initWith e.Lines e.Seed clock))
+            let ledger = [ Resize wb.BookSize; Configure wb.Settings ] @ pointer |> List.fold (update1 clock) (fst (Model.initWith e.Lines e.Seed clock))
             { wb with Books = wb.Books @ [ { Project = e.Id; Ledger = ledger } ] }
 
     /// A saved workbench taken up: the tree, the groups that are open, the books (made as they are when a project is opened, so that their plans can come after) and the one on show.  A workbench
@@ -343,7 +343,7 @@ module Workbench =
             else
                 let resized = if same size wb.BookSize then wb else { wb with Books = wb.Books |> List.map (fun b -> { b with Ledger = update1 clock b.Ledger (Resize size) }) }
                 { resized with Window = window; BookSize = size }
-        | WbTypeOn t -> { wb with TypeOn = t; Books = wb.Books |> List.map (fun b -> { b with Ledger = update1 clock b.Ledger (SetTypeOn t) }) }
+        | WbConfigure s -> { wb with Settings = s; Books = wb.Books |> List.map (fun b -> { b with Ledger = update1 clock b.Ledger (Configure s) }) }
         | WbRestore text -> restore clock wb text
         | WbNotify text -> { wb with Notice = text }
         | Pick id -> pick clock wb id

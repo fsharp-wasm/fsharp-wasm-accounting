@@ -100,7 +100,7 @@ module View =
             elif not finger then "Select a month of an account: F2 or type to plan it, Delete to empty it, Ctrl+Z to undo.", "Select a month to plan it."
             // a total was tapped: the months are further down
             elif m.Main.Selected.IsSome then "Open rows and columns with › down to a single month.", "Open › down to one month."
-            elif m.TypeOn = TypeOn.SecondTap then "Tap a month of an account, then tap it again to write.", "Tap a month twice to plan."
+            elif m.Settings.TypeOn = TypeOn.SecondTap then "Tap a month of an account, then tap it again to write.", "Tap a month twice to plan."
             else "Tap a month of an account to plan it.", "Tap a month to plan it."
         let hint = if Ui.textWidth ui th.FontSize long <= w - 24.0f then long else short
         let body =
@@ -175,7 +175,7 @@ module View =
                         (figure m) w (max 80.0f (h - top))) ]
 
     /// Whether a tap on the cell that is selected writes it instead of opening what is behind it: a finger, where the keyboard waits for the second tap.
-    let private tapWrites (ui: Ui<Msg>) (m: Model) : bool = m.TypeOn = TypeOn.SecondTap && Ui.byFinger ui
+    let private tapWrites (ui: Ui<Msg>) (m: Model) : bool = m.Settings.TypeOn = TypeOn.SecondTap && Ui.byFinger ui
 
     /// The selected cell is written, with its text selected: what is typed takes its place (the keyboard of a screen has no key that selects all), a tap in the text keeps it.
     let private write (ui: Ui<Msg>) =
@@ -202,7 +202,7 @@ module View =
             Tabs.panel "tabs" d.Title
                 (Grid.viewEdited ui "grid" ("Journal lines: " + d.Title) None ignore (cellEditor ui m (m.Correcting |> Option.map (fun c -> c.Buf)) "Ledger line")
                     { Frame = Model.detailFrame m d; State = d.Grid; Corner = "Date"
-                      Row = Model.Table.detailRow m d; Col = Model.Table.detailCol; Cell = Model.Table.detailCell m d
+                      Row = Model.Table.detailRow m d; Col = Model.Table.detailCol m; Cell = Model.Table.detailCell m d
                       OnState = fun s -> ui.Send(GridState(d.Id, s))
                       OnToggleRow = ignore; OnToggleCol = ignore; OnOpen = fun _ _ -> if tapWrites ui m then write ui })
         | None ->
@@ -313,7 +313,7 @@ module View =
     let keyboard (focus: string option) (m: Model) : int =
         let writing () =
             m.Editing.IsSome || m.Correcting.IsSome
-            || (m.TypeOn = TypeOn.FirstTap && ((Model.Plan.selected m).IsSome || (Model.Lines.selected m).IsSome))
+            || (m.Settings.TypeOn = TypeOn.FirstTap && ((Model.Plan.selected m).IsSome || (Model.Lines.selected m).IsSome))
         match focus with
         | Some("grid" | "cell-edit" | "formula-edit") when writing () -> 1
         | _ -> 0

@@ -48,6 +48,51 @@ module TypeOn =
     /// The setting as a host writes it (the address of a page): "second-tap", else the first tap.
     let ofName (name: string) : TypeOn = if name = "second-tap" then TypeOn.SecondTap else TypeOn.FirstTap
 
+/// A column of the lines behind a cell.
+[<RequireQualifiedAccess>]
+type LineColumn =
+    | Account
+    | CostCentre
+    | Reference
+    | Actual
+    | Budget
+
+module LineColumn =
+    let standard : LineColumn[] = [| LineColumn.Account; LineColumn.CostCentre; LineColumn.Reference; LineColumn.Actual; LineColumn.Budget |]
+
+    let title (column: LineColumn) : string =
+        match column with
+        | LineColumn.Account -> "Account"
+        | LineColumn.CostCentre -> "Cost centre"
+        | LineColumn.Reference -> "Reference"
+        | LineColumn.Actual -> "Actual"
+        | LineColumn.Budget -> "Budget"
+
+    let private name (column: LineColumn) : string =
+        match column with
+        | LineColumn.CostCentre -> "centre"
+        | other -> (title other).ToLower()
+
+    /// The order as a host writes it, "actual,account": the columns named come first, in that order, and the others follow as they stand.  None is lost, and an unknown name is passed over.
+    let ofNames (names: string) : LineColumn[] =
+        let named =
+            names.Split(',')
+            |> Array.choose (fun n -> standard |> Array.tryFind (fun c -> name c = n.Trim().ToLower()))
+            |> Array.distinct
+        Array.append named (standard |> Array.filter (fun c -> not (Array.contains c named)))
+
+/// What a host may set of a ledger.
+type Settings =
+    { TypeOn: TypeOn
+      /// the columns of the lines behind a cell, in their order
+      LineColumns: LineColumn[] }
+
+module Settings =
+    let standard : Settings = { TypeOn = TypeOn.FirstTap; LineColumns = LineColumn.standard }
+
+    /// The settings that the address of a page asks for, `?keyboard=second-tap&columns=actual`: `param` reads a parameter of it, "" when it is not there.
+    let ofQuery (param: string -> string) : Settings = { TypeOn = TypeOn.ofName (param "keyboard"); LineColumns = LineColumn.ofNames (param "columns") }
+
 /// What a step of the plan did, for the status line: the cell, how many cells came out with another value (the cell itself, and what reads it), and what the engine did for it: how many
 /// calcs the step reached and how many of those it ran (the rest came out the same and were left alone).
 type Recalc = { Cell: string; Changed: int; Reached: int; Ran: int }
@@ -96,7 +141,7 @@ type Model =
       /// the costs of the cost centres for the map, with the version of the ledger's corrections they were built from
       Costs: (int * Cube) option
       Viewport: Vec2
-      TypeOn: TypeOn
+      Settings: Settings
       /// whether the screen's own pointer is a finger, as the host first said it: the rows of the tables go by it, and do not change under a later touch
       Thumb: bool voption
       /// Shift is held: the host's `UiState` tracks it (one state for everything on the canvas), and tells the table with `UiMsg(UiMsg.Shift _)`
@@ -108,8 +153,8 @@ type Model =
 type Msg =
     | UiMsg of UiMsg
     | Resize of Vec2
-    /// when a finger starts to write a cell: the host's setting
-    | SetTypeOn of TypeOn
+    /// what the host sets
+    | Configure of Settings
     | SetPivot of int
     | TogglePivots
     | SetMeasure of int
@@ -177,7 +222,6 @@ module Layout =
 
     /// The lines behind a cell are wider columns and a narrow row header (the date).
     let detailMetrics : Grid.Metrics = { Grid.metrics with ColWidth = 150.0f; HeaderWidth = 120.0f }
-    let detailColumns = [| "Account"; "Cost centre"; "Reference"; "Actual"; "Budget" |]
 
     /// The steps on the tape: the step is the line header, so it is wide, and four small columns say what the engine did for it.
     let historyMetrics : Grid.Metrics = { Grid.metrics with ColWidth = 110.0f; HeaderWidth = 340.0f }
@@ -205,7 +249,7 @@ module Model =
     /// The steps on the tape, the newest first.
     let historyFrame (m: Model) : Grid.Frame = frameOf m Layout.historyMetrics m.Steps Layout.historyColumns.Length
 
-    let detailFrame (m: Model) (d: Detail) : Grid.Frame = frameOf m Layout.detailMetrics d.Entries.Length Layout.detailColumns.Length
+    let detailFrame (m: Model) (d: Detail) : Grid.Frame = frameOf m Layout.detailMetrics d.Entries.Length m.Settings.LineColumns.Length
 
     let private nodeLabel (tree: Hierarchy) (id: int) : string = if id = 0 then "Total" else tree.Nodes.[id].Label
 
@@ -252,7 +296,7 @@ module Model =
             match m.Details |> List.tryFind (fun d -> d.Id = m.Tab) with
             | Some d ->
                 (match d.Grid.Selected with
-                 | Some (r, 3) when r >= 0 && r < d.Entries.Length -> Some d.Entries.[r]
+                 | Some (r, c) when r >= 0 && r < d.Entries.Length && c >= 0 && c < m.Settings.LineColumns.Length && m.Settings.LineColumns.[c] = LineColumn.Actual -> Some d.Entries.[r]
                  | _ -> None)
             | None -> None
 
@@ -295,17 +339,17 @@ module Model =
         let detailRow (m: Model) (d: Detail) (i: int) : Grid.Line =
             { Label = Ledger.dateOf m.Facts d.Entries.[i]; Level = 0; Group = false; Open = false }
 
-        let detailCol (c: int) : Grid.Line = { Label = Layout.detailColumns.[c]; Level = 0; Group = false; Open = false }
+        let detailCol (m: Model) (c: int) : Grid.Line = { Label = LineColumn.title m.Settings.LineColumns.[c]; Level = 0; Group = false; Open = false }
 
         let detailCell (m: Model) (d: Detail) (r: int) (c: int) : Grid.Cell =
             let line = d.Entries.[r]
             let f = m.Facts
-            match c with
-            | 0 -> { Text = Ledger.leafLabel f Ledger.Accounts f.Dimensions.[Ledger.Accounts].Leaf.[line]; Muted = false; Left = true }
-            | 1 -> { Text = Ledger.leafLabel f Ledger.Centres f.Dimensions.[Ledger.Centres].Leaf.[line]; Muted = false; Left = true }
-            | 2 -> { Text = Lines.reference line; Muted = true; Left = true }
-            | 3 -> { Text = (if Planning.isCorrected m.G line then "• " else "") + Format.amount f.Values.[0].[line]; Muted = false; Left = false }
-            | _ -> { Text = Format.amount f.Values.[1].[line]; Muted = true; Left = false }
+            match m.Settings.LineColumns.[c] with
+            | LineColumn.Account -> { Text = Ledger.leafLabel f Ledger.Accounts f.Dimensions.[Ledger.Accounts].Leaf.[line]; Muted = false; Left = true }
+            | LineColumn.CostCentre -> { Text = Ledger.leafLabel f Ledger.Centres f.Dimensions.[Ledger.Centres].Leaf.[line]; Muted = false; Left = true }
+            | LineColumn.Reference -> { Text = Lines.reference line; Muted = true; Left = true }
+            | LineColumn.Actual -> { Text = (if Planning.isCorrected m.G line then "• " else "") + Format.amount f.Values.[0].[line]; Muted = false; Left = false }
+            | LineColumn.Budget -> { Text = Format.amount f.Values.[1].[line]; Muted = true; Left = false }
 
     let private clampSelection (rows: int) (cols: int) (s: Grid.State) : Grid.State =
         match s.Selected with
@@ -370,7 +414,7 @@ module Model =
               Chart = Flow
               Year = 0
               ChartPointer = None
-              TypeOn = TypeOn.FirstTap
+              Settings = Settings.standard
               Thumb = ValueNone
               PivotMenu = false
               Costs = None
@@ -697,6 +741,15 @@ module Model =
             | _ when k.Length = 1 && k <> " " && (Lines.selected m).IsSome -> beginCorrection m (Some k)
             | _ -> gridKey m k
 
+    /// What the host sets.  Columns in another order take the selection in the tabs of lines with them: the cell that was selected is another one now.
+    let private configure (settings: Settings) (m: Model) : Model =
+        if settings.LineColumns = m.Settings.LineColumns then { m with Settings = settings }
+        else
+            { m with
+                Settings = settings
+                Correcting = None
+                Details = m.Details |> List.map (fun d -> { d with Grid = { d.Grid with Selected = None; Anchor = None } }) }
+
     /// The program's step.  `clock` reads milliseconds: a turn of the table is timed (it builds the cube again, one pass over the lines).
     let update (clock: unit -> float) (m: Model) (msg: Msg) : Model * Cmd<Msg> =
         // whatever else is done closes the list of pivots
@@ -721,7 +774,7 @@ module Model =
                     let t1 = clock ()
                     { turned m p with CubeMs = t1 - t0 }
             | SetMeasure i -> { m with Measure = i; Editing = None }
-            | SetTypeOn t -> { m with TypeOn = t }
+            | Configure s -> configure s m
             | ToggleRow i -> if i < m.Rows.Length then reflow { m with RowOpen = toggle m.RowOpen m.Rows.[i] } else m
             | ToggleCol i -> if i < m.Cols.Length then reflow { m with ColOpen = toggle m.ColOpen m.Cols.[i] } else m
             | Fold openAll ->

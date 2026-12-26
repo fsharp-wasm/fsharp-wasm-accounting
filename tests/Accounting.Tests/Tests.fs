@@ -141,7 +141,7 @@ let model =
         testCase "the cells of a tab are the journal lines: date, account, cost centre, reference and the two amounts" <| fun () ->
             let m = init () |> send [ OpenCell(1, 1) ]
             let d = m.Details.Head
-            Expect.equal (Layout.detailColumns |> Array.length) 5 "five columns"
+            Expect.equal m.Settings.LineColumns.Length 5 "five columns"
             let first = d.Entries.[0]
             Expect.equal (Model.Table.detailRow m d 0).Label (Ledger.dateOf m.Facts first) "the date is the row's"
             Expect.equal (Model.Table.detailCell m d 0 3).Text (Format.amount m.Facts.Values.[0].[first]) "actual"
@@ -681,9 +681,24 @@ let correcting =
             Expect.equal (View.keyboard (Some "measure/1") line) 0 "a button has the focus"
             Expect.equal (View.keyboard None line) 0 "nothing has it"
 
+        testCase "the order of the columns of the lines is a setting: what is named comes first, none is lost, and the amount is corrected where it is" <| fun () ->
+            let order (names: string) = LineColumn.ofNames names |> List.ofArray
+            Expect.equal (order "") (List.ofArray LineColumn.standard) "as it stands"
+            Expect.equal (order "Actual, centre,nonsense,actual") [ LineColumn.Actual; LineColumn.CostCentre; LineColumn.Account; LineColumn.Reference; LineColumn.Budget ] "named first, once"
+            let query = dict [ "keyboard", "second-tap"; "columns", "actual" ]
+            let asked = Settings.ofQuery (fun name -> if query.ContainsKey name then query.[name] else "")
+            Expect.equal (asked.TypeOn, List.head (List.ofArray asked.LineColumns)) (TypeOn.SecondTap, LineColumn.Actual) "both from the address"
+            let lines = linesTab 0 (init () |> send [ SetMeasure 1 ])
+            let moved = lines |> send [ Configure { Settings.standard with LineColumns = asked.LineColumns } ]
+            let d = moved.Details |> List.find (fun d -> d.Id = moved.Tab)
+            Expect.equal (d.Grid.Selected, (Model.Lines.selected moved)) (None, None) "the cell that was selected is another one now"
+            Expect.equal ((Model.Table.detailCol moved 0).Label, (Model.Table.detailCell moved d 0 0).Text) ("Actual", Format.amount moved.Facts.Values.[0].[d.Entries.[0]]) "the amount stands first"
+            let picked (c: int) = Model.Lines.selected (moved |> send [ GridState(d.Id, { d.Grid with Selected = Some(0, c) }) ])
+            Expect.equal (picked 0, picked 3) (Some d.Entries.[0], None) "and is corrected there"
+
         testCase "where the second tap writes, a selected cell asks for no keyboard until it is written" <| fun () ->
             Expect.equal (TypeOn.ofName "second-tap", TypeOn.ofName "", TypeOn.ofName "nonsense") (TypeOn.SecondTap, TypeOn.FirstTap, TypeOn.FirstTap) "the names of the setting"
-            for m in [ planModel () |> select 0 0; linesTab 0 (init () |> send [ SetMeasure 1 ]) ] |> List.map (send [ SetTypeOn TypeOn.SecondTap ]) do
+            for m in [ planModel () |> select 0 0; linesTab 0 (init () |> send [ SetMeasure 1 ]) ] |> List.map (send [ Configure { Settings.standard with TypeOn = TypeOn.SecondTap } ]) do
                 Expect.equal (View.keyboard (Some "grid") m) 0 "selected"
                 Expect.equal (View.keyboard (Some "grid") (m |> send [ Key "F2" ])) 1 "written"
         testCase "a corrected amount is the booked amount of the line, and every total above it moves by the difference" <| fun () ->
@@ -925,13 +940,14 @@ let workbench =
             mouse.Finger true
             Expect.equal (mouse.Model.Books |> List.map (fun b -> (Model.mainFrame b.Ledger).Metrics.RowHeight)) [ Grid.metrics.RowHeight ] "a desk stays a desk"
 
-        testCase "when a finger starts to write is the setting of every ledger, of one that is opened later too" <| fun () ->
+        testCase "the settings are of every ledger, of one that is opened later too" <| fun () ->
             let app = newApp ()
-            let settings () = app.Model.Books |> List.map (fun b -> b.Ledger.TypeOn)
+            let settings () = app.Model.Books |> List.map (fun b -> b.Ledger.Settings)
             app.Dispatch(Pick "p2")
-            app.Dispatch(WbTypeOn TypeOn.SecondTap)
+            let set = { TypeOn = TypeOn.SecondTap; LineColumns = LineColumn.ofNames "actual" }
+            app.Dispatch(WbConfigure set)
             app.Dispatch(Pick "p3")
-            Expect.equal (settings ()) [ TypeOn.SecondTap; TypeOn.SecondTap ] "the open book and the later one"
+            Expect.equal (settings ()) [ set; set ] "the open book and the later one"
 
         testCase "it starts with the tree and no book: the shell, one section, the groups open, a word where the ledger will be" <| fun () ->
             let app = newApp ()

@@ -336,6 +336,18 @@ try {
   check('and what is typed is the correction', (await lines.held('corrections')) === 1 && Math.abs((await lines.held('lineAmount')) - 12) < 1e-9, `${await lines.held('corrections')} ${await lines.held('lineAmount')}`);
   await lines.context.close();
 
+  // `?columns=actual`: the amount stands first in the lines, in reach without a swipe
+  const amounts = await touch(390, 844, '?columns=actual');
+  for (let i = 0; i < 2; i++) await amounts.tap(amounts.width - 16 - 68, 224 + 32 + 14);
+  if (shot) await amounts.page.screenshot({ path: `${shot}/grid-phone-amounts.png` });
+  await amounts.tap(200, 224 + 32 + 14);
+  check('where the address puts Actual first, an amount is tapped without a swipe', (await amounts.held('lineSelected')) && (await amounts.typing()), `${await amounts.held('lineSelected')} ${await amounts.typing()}`);
+  await amounts.page.keyboard.type('12');
+  await amounts.page.keyboard.press('Enter');
+  await amounts.page.waitForTimeout(300);
+  check('and corrected there', (await amounts.held('corrections')) === 1 && Math.abs((await amounts.held('lineAmount')) - 12) < 1e-9, `${await amounts.held('corrections')} ${await amounts.held('lineAmount')}`);
+  await amounts.context.close();
+
   const tablet = await touch(1000, 700);
   await tablet.swipe([500, 480], [500, 320]);
   check('on a touch screen as wide as a desk a swipe scrolls the table too', (await tablet.held('offsetY')) > 100 && (await tablet.held('selectedRow')) === -1, `${await tablet.held('offsetY')} ${await tablet.held('selectedRow')}`);

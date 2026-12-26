@@ -25,8 +25,8 @@ type Page() =
     let host = CanvasHost text
     let app = Workbench.start text Workspace.demo Gfx.now
     let mutable seen = -1
-    // when a finger starts to write a cell: `?keyboard=second-tap` in the address, else with the first tap
-    do app.Dispatch(WbTypeOn(TypeOn.ofName (Browser.Location.queryParam "keyboard")))
+    // what the address sets of a ledger: `?keyboard=second-tap&columns=actual` (see `Settings`)
+    do app.Dispatch(WbConfigure(Settings.ofQuery Browser.Location.queryParam))
     // the tree, the open books and the plan of each are kept in the store that the address asks for (the browser's storage unless it says another): see `Keep.WorkbenchKeeper`
     let keep = Keep.WorkbenchKeeper(Browser.Stores.ofLocation "accounting-workbench/", app)
 
