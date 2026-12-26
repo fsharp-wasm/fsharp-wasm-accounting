@@ -5,27 +5,29 @@ on:
   pull_request:
   workflow_dispatch:
 
-env:
-  # the compiler the module is built with (a fsharp-wasm revision; replace by a release binary when there is one)
-  COMPILER_REF: 51a941c46a15418428e519736cdca6679b6009a1
-
 jobs:
   # The application under .NET: it builds, and its suites pass.
   dotnet:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # main and a pull request into main: the versions the repository names; everything else also against the latest layers (tools/fw/latest.sh)
+        fw: ${{ fromJSON(github.ref_name != 'main' && github.base_ref != 'main' && '["pinned","latest"]' || '["pinned"]') }}
     steps:
       - uses: actions/checkout@v6
-      - name: Submodules
-        run: |
-          git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core lib/wasmecto
-          git -C lib/graphics submodule update --init lib/GlyphAura        # the text of the desktop host
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
+      - name: The latest layers
+        if: matrix.fw == 'latest'
+        run: |
+          git clone -q --depth 1 --branch develop https://github.com/fsharp-wasm/fsharp-wasm-core "$RUNNER_TEMP/fw/fsharp-wasm-core"
+          bash "$RUNNER_TEMP/fw/fsharp-wasm-core/tools/fw/latest.sh" --fetch >> "$GITHUB_ENV"
       - name: Build
-        run: source build/env.sh && dotnet build FSharp.Wasm.Accounting.slnx -c Release
+        run: dotnet build FSharp.Wasm.Accounting.slnx -c Release
       - name: Tests
-        run: source build/env.sh && dotnet run --project tests/Accounting.Tests -c Release --no-build
+        run: dotnet run --project tests/Accounting.Tests -c Release --no-build
       - name: The desktop program in its window (Xvfb, Mesa's software GL, the mouse and the keyboard of X)
         run: |
           sudo apt-get update -qq
@@ -35,46 +37,36 @@ jobs:
   # The module as WebAssembly GC: compiled by fsharp-wasm, driven in Chromium.
   wasm:
     runs-on: ubuntu-24.04   # Playwright does not support chromium on ubuntu-latest (26.04) yet
+    strategy:
+      fail-fast: false
+      matrix:
+        # main and a pull request into main: the versions the repository names; everything else also against the latest layers (tools/fw/latest.sh)
+        fw: ${{ fromJSON(github.ref_name != 'main' && github.base_ref != 'main' && '["pinned","latest"]' || '["pinned"]') }}
     steps:
       - uses: actions/checkout@v6
-      - name: Submodules
-        run: git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core lib/wasmecto
-
-      - name: Compiler checkout
+      # the runner of the suites compiled to WebAssembly (tests/Wasm of the compiler's release tag); the compiler itself is the tool of .config/dotnet-tools.json
+      - name: Runner of the WebAssembly suites
         uses: actions/checkout@v6
         with:
           repository: fsharp-wasm/fsharp-wasm
-          ref: ${{ env.COMPILER_REF }}
+          ref: v0.2.3-preview
           path: compiler
-      - name: Compiler submodules
-        run: git -C compiler submodule update --init --depth 1 vendor/Fable vendor/fsharp core
-
+          sparse-checkout: |
+            tests/Wasm
+            tests/HostInterop
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
 
-      # vendor/fsharp pins the 10.0.3xx SDK band (no roll-forward): 10.0.303 builds the patched F# compiler.  The build is cached
-      # per revision of that submodule (the compiler's own CI does the same).
-      - name: Patched F# compiler (cache)
-        id: fsc
-        uses: actions/cache@v5
-        with:
-          path: compiler/vendor/fsharp/artifacts/bin/fsc/Release/net10.0
-          key: fsc-${{ runner.os }}-${{ hashFiles('compiler/.gitmodules') }}-${{ env.COMPILER_REF }}
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: |
-            10.0.303
-            10.0.x
-      - name: Patched F# compiler (build)
-        if: steps.fsc.outputs.cache-hit != 'true'
-        working-directory: compiler/vendor/fsharp
-        run: |
-          mkdir -p artifacts
-          ./build/build.sh -c Release
-          test -f artifacts/bin/fsc/Release/net10.0/fsc.dll
-
+          dotnet-version: '10.0.x'
       # a fixed version (the one the checks were made with); no call to the GitHub API, whose unauthenticated limit failed this step on main
+      - name: The latest layers
+        if: matrix.fw == 'latest'
+        run: |
+          git clone -q --depth 1 --branch develop https://github.com/fsharp-wasm/fsharp-wasm-core "$RUNNER_TEMP/fw/fsharp-wasm-core"
+          bash "$RUNNER_TEMP/fw/fsharp-wasm-core/tools/fw/latest.sh" --fetch >> "$GITHUB_ENV"
       - name: Install wasm-tools
         env:
           WASM_TOOLS: 1.263.0
@@ -86,13 +78,15 @@ jobs:
       - name: Build AccountingGrid.wasm and AccountingWorkbench.wasm
         env:
           FSHARP_WASM_DIR: ${{ github.workspace }}/compiler
-          FSHARP_COMPILER: ${{ github.workspace }}/compiler/vendor/fsharp/artifacts/bin/fsc/Release/net10.0/fsc.dll
         run: bash build/build.sh
 
       - name: Install Playwright and Chromium
         run: |
           npm install --ignore-scripts
           npx playwright install --with-deps chromium
+      - name: The glue of the latest runtime
+        if: matrix.fw == 'latest'
+        run: bash "$RUNNER_TEMP/fw/fsharp-wasm-core/tools/fw/latest.sh" link
       - name: The grid in Chromium
         run: node tests/e2e/grid.mjs
       - name: The workbench in Chromium
@@ -101,12 +95,23 @@ jobs:
         run: node tests/e2e/persist.mjs
       - name: The saved workbench in Chromium
         run: node tests/e2e/workbench-persist.mjs
+      # the shim over the embedded engine is a tool of fsharp-wasm-core, not a package of it: a sparse checkout of the release
+      - name: The SurrealDB shim of the core
+        uses: actions/checkout@v6
+        with:
+          repository: fsharp-wasm/fsharp-wasm-core
+          ref: v0.2.3-preview
+          path: core
+          sparse-checkout: tools/surreal
       - name: The pages against SurrealDB (the embedded engine of its Node package) in Chromium
+        env:
+          FSHARP_WASM_CORE_DIR: ${{ github.workspace }}/core
         run: |
-          npm install --prefix lib/fsharp-wasm-core/tools/surreal --no-audit --no-fund
+          npm install --prefix core/tools/surreal --no-audit --no-fund
           node tests/e2e/persist-surreal.mjs
 
       - uses: actions/upload-artifact@v7
+        if: matrix.fw == 'pinned'
         with:
           name: wasm-modules
           path: |

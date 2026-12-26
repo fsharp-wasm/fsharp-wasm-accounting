@@ -4,8 +4,8 @@ Copyright 2026 The fsharp-wasm contributors
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Components that are not part of this work and keep their own licence:
-  lib/graphics, lib/runtime, lib/fsharp-wasm-core, lib/wasmecto   git submodules (fsharp-wasm-graphics, fsharp-wasm-runtime, fsharp-wasm-core, fsharp-wasmecto), Apache-2.0
+  The libraries of the platform (fsharp-wasm-core, -graphics, -gui, GlyphAura, Wasmecto) as NuGet packages and its browser glue as the npm package @fsharp-wasm/runtime, Apache-2.0
 Data that the compiled modules carry:
-  lib/graphics/src/FSharp.Graphics.World    the countries of world-atlas 2.0.2 (countries-110m.json), Copyright 2013-2019 Michael Bostock, ISC — see licenses/world-atlas.txt.
-                                            The shapes are of Natural Earth (naturalearthdata.com), which is in the public domain.
-(The compiler, fsharp-wasm, is not part of this repository; it is used as a release binary or a checkout.)
+  FSharp.Graphics.World    the countries of world-atlas 2.0.2 (countries-110m.json), Copyright 2013-2019 Michael Bostock, ISC — see licenses/world-atlas.txt.
+                           The shapes are of Natural Earth (naturalearthdata.com), which is in the public domain.
+(The compiler, fsharp-wasm, is not part of this repository; it is used as a .NET tool.)

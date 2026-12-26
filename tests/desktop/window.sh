@@ -8,7 +8,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$ROOT/tests/desktop"
 OUT="${OUT:-$(mktemp -d)}"
 DIR="$OUT/data"
-source "$ROOT/build/env.sh"
 dotnet build "$ROOT/src/Accounting.Desktop" -c Release --nologo -v q >/dev/null
 EXE="$ROOT/src/Accounting.Desktop/bin/Release/net10.0/Accounting.Desktop.dll"
 export DISPLAY=:94
