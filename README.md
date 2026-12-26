@@ -30,7 +30,7 @@ they show is taken from the cubes by `src/Accounting/Report.fs`, which draws not
 ![The money flow of the ledger as a Sankey diagram](docs/images/accounting-charts.png)
 
 A frame while the pointer moves over a chart, measured 2026-12-25 in a headless Chromium without a GPU (300 frames each, one run): money flow 0.5 ms median (1.5 ms at the 95th percentile), accounts 0.6 ms (1.4 ms), the map 3.9 ms (7.2 ms).
-The charts and the world map made the grid's module larger: 1.53 MB, 401 KB with gzip (measured 2026-12-25; before the charts: 636 KB and 217 KB, which includes the newer versions of the libraries underneath).
+The charts and the world map made the grid's module larger: 1.53 MB, 402 KB with gzip (measured 2026-12-26; before the charts: 636 KB and 217 KB, which includes the newer versions of the libraries underneath).
 
 ## The workbench: a tree of projects
 
