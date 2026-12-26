@@ -3,7 +3,7 @@
 // the counts it exports.
 //   bash build/build.sh workbench && node tests/e2e/workbench.mjs
 import { fileURLToPath } from 'node:url';
-import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
+import { serve, launch, checker } from '@fsharp-wasm/runtime/testing';
 
 const { server, base } = await serve(fileURLToPath(new URL('../..', import.meta.url)));
 const { check, failures } = checker();

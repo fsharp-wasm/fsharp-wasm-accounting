@@ -92,18 +92,25 @@ costs a frame the same as one of eighty. See [`FSharp.Wasm.Frame`](https://githu
 ## Build and run
 
 ```bash
-git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core lib/wasmecto
-source build/env.sh                      # FSHARP_WASM_CORE_DIR
+npm install                              # the browser glue (@fsharp-wasm/runtime) and Playwright
 
 bash build/test.sh                       # the tests, under .NET
 bash build/build.sh                      # compile to WebAssembly GC: dist/AccountingGrid.wasm and dist/AccountingWorkbench.wasm (or: build.sh grid | workbench)
 bash build/serve.sh                      # http://127.0.0.1:8080/web/ (the grid) and /web/workbench.html (the workbench)
-node tests/e2e/grid.mjs                  # the grid driven in Chromium (npm install first)
+node tests/e2e/grid.mjs                  # the grid driven in Chromium
 node tests/e2e/workbench.mjs             # the workbench driven in Chromium
 node tests/perf/grid.mjs                 # what it costs, as above
 ```
 
-The compiler is not part of this repository: `build/build.sh` takes a release binary (`FSHARP_WASM_BIN`) or a checkout of [fsharp-wasm](https://github.com/fsharp-wasm/fsharp-wasm) (`FSHARP_WASM_DIR`, with `FSHARP_COMPILER` as the compiler's README says).
+The layers are packages at one version (`FwVersion` in `Directory.Build.targets`), the compiler is the .NET tool of `.config/dotnet-tools.json`, the browser glue the npm package of `package.json`. To build against the
+latest state of the layers checked out beside this repository (AGENTS.md of the compiler repository, section 16):
+
+```bash
+eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"
+bash ../fsharp-wasm-core/tools/fw/latest.sh link      # after npm install: the glue of the runtime checkout
+```
+
+Since 2026-12-26 the released version (0.2.3-preview) lacks what this application uses (the figures and the world map, `Format.editable`, the finger of the pointer): until the next release of the platform it builds against the latest state only.
 
 | path | what it is |
 |---|---|
@@ -112,7 +119,6 @@ The compiler is not part of this repository: `build/build.sh` takes a release bi
 | `tests/Accounting.Tests` | the ledger, the model, the workspace, the workbench and the scene, under .NET |
 | `src/Accounting.Desktop` | the workbench in a native window, and without one for a script; what is kept goes to files |
 | `tests/e2e/grid.mjs`, `tests/e2e/workbench.mjs`, `tests/e2e/persist.mjs`, `tests/e2e/workbench-persist.mjs`, `tests/e2e/persist-surreal.mjs`, `tests/perf/grid.mjs` | the compiled modules in Chromium: what they do, what the grid costs |
-| `lib/*` | submodules: graphics (the scene graph, the canvas host, the figures and the world map), gui (the widgets: `Grid`, `Tabs`, `Tree`, `Shell`, the charts on a page), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
 
 ## On the desktop
 
