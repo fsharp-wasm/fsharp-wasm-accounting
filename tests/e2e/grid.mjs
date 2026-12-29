@@ -2,7 +2,7 @@
 // pointer, wheel and key events at canvas coordinates; what it holds is read from the counts the module exports, and what it shows from the canvas.
 //   bash build/build.sh && node tests/e2e/grid.mjs
 import { fileURLToPath } from 'node:url';
-import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
+import { serve, launch, checker } from '@fsharp-wasm/runtime/testing';
 
 const { server, base } = await serve(fileURLToPath(new URL('../..', import.meta.url)));
 const { check, failures } = checker();
@@ -38,7 +38,7 @@ try {
   check('the module holds a million journal lines', (await ex('lines')) === 1000000, String(await ex('lines')));
   console.log(`  (a million lines made in ${(await ex('generatedMs')).toFixed(1)} ms, the cube built in ${(await ex('pivotMs')).toFixed(1)} ms)`);
   const start = await counts();
-  check('it starts with the total, the classes and the groups (18 rows) and the years and quarters (11 columns), and two tabs: the pivot and the history', start.rows === 18 && start.cols === 11 && start.tabs === 2 && start.r === -1, JSON.stringify(start));
+  check('it starts with the total, the classes and the groups (18 rows) and the years and quarters (11 columns), and three tabs: the pivot, the history and the charts', start.rows === 18 && start.cols === 11 && start.tabs === 3 && start.r === -1, JSON.stringify(start));
   check('the page is painted', (await look()).colours > 12);
   if (shot) await page.screenshot({ path: `${shot}/grid-start.png` });
 
@@ -78,22 +78,22 @@ try {
   await page.mouse.click(...cell(1, 2));
   await press('Enter');
   s = await counts();
-  check('Enter opens the lines behind the cell as a tab, and it is on show', s.tabs === 3 && s.active === 2, JSON.stringify(s));
+  check('Enter opens the lines behind the cell as a tab, and it is on show', s.tabs === 4 && s.active === 3, JSON.stringify(s));
   if (shot) await page.screenshot({ path: `${shot}/grid-tab.png` });
   await press('ArrowDown'); await press('ArrowDown');
   s = await counts();
   check('with a tab on show the keys move its table, not the pivot', s.r === 1 && s.c === 2, JSON.stringify(s));
-  // the tab strip is at y = 186: the pivot tab first, then the history, then the lines; a click on the first one goes back
+  // the tab strip is at y = 186: the pivot tab first, then the history, the charts, then the lines; a click on the first one goes back
   await page.mouse.click(...at(16 + 40, 186 + 18));
   await page.waitForTimeout(200);
   s = await counts();
-  check('a click on the Pivot tab shows the pivot table again', s.active === 0 && s.tabs === 3, JSON.stringify(s));
+  check('a click on the Pivot tab shows the pivot table again', s.active === 0 && s.tabs === 4, JSON.stringify(s));
   // the buttons: the second pivot, a measure, Fold all
   await changed('the second pivot (cost centres by periods) is another table', async () => { await page.mouse.click(...at(330, 54 + 17)); });
   check('it is the second pivot, and it has the regions and their centres (1 + 3 + 7 rows)', (await ex('pivot')) === 1 && (await counts()).rows === 1 + 3 + 7, JSON.stringify(await counts()));
   await page.mouse.click(...at(120, 54 + 17));
   await page.waitForTimeout(250);
-  check('the first pivot again', (await ex('pivot')) === 0 && (await counts()).tabs === 2);
+  check('the first pivot again', (await ex('pivot')) === 0 && (await counts()).tabs === 3);
   await changed('another measure (Budget) is another table', async () => { await page.mouse.click(...at(16 + 64 + 100, 98 + 17)); });
   check('the measure is Budget', (await ex('measure')) === 1, String(await ex('measure')));
   // wheel: scrolling moves the table
@@ -226,6 +226,132 @@ try {
   await page.waitForTimeout(250);
   check('the History tab shows the tape', (await ex('activeTab')) === 1, String(await ex('activeTab')));
   if (shot) await page.screenshot({ path: `${shot}/grid-history.png` });
+  // the charts: the same ledger drawn.  The choices are at the top of the tab (y = 224), the chart below them
+  const choose = async (x, y = 224 + 17) => { await page.mouse.click(...at(x, y)); await page.mouse.move(...at(900, 100)); await page.waitForTimeout(250); };
+  await choose(188, 186 + 18);
+  check('the Charts tab shows the money flow', (await ex('activeTab')) === 2 && (await ex('chart')) === 0, `${await ex('activeTab')} ${await ex('chart')}`);
+  const flow = await look();
+  if (shot) await page.screenshot({ path: `${shot}/grid-flow.png` });
+  await choose(166);
+  const accounts = await look();
+  check('the choice of the accounts draws their treemap', (await ex('chart')) === 1 && differs(flow.px, accounts.px), String(await ex('chart')));
+  await choose(244);
+  check('the choice of the places draws the map', (await ex('chart')) === 2 && differs(accounts.px, (await look()).px), String(await ex('chart')));
+  await choose(479);
+  check('and a year is chosen beside it', (await ex('chartYear')) === 2, String(await ex('chartYear')));
+  if (shot) await page.screenshot({ path: `${shot}/grid-places.png` });
+  const tabsBefore = await ex('tabCount');
+  await choose(968, 427);                                                                // the dot of Tokyo
+  check('a press on a place opens its journal lines in a tab', (await ex('tabCount')) === tabsBefore + 1 && (await ex('activeTab')) === tabsBefore, `${await ex('tabCount')} ${await ex('activeTab')}`);
+  // a touch screen: a finger.  A swipe moves the table (a mouse would have selected a range), on a phone and on a screen as wide as a desk
+  const touch = async (width, height, query = '') => {
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+    const at = await context.newPage();
+    at.on('pageerror', (e) => errors.push(e.message));
+    await at.goto(`${base}/web/${query}`);
+    await at.waitForFunction(() => window.__module?.exports?.lines, null, { timeout: 90000 });
+    await at.waitForTimeout(600);
+    await at.locator('#gfx').scrollIntoViewIfNeeded();
+    const screen = await at.locator('#gfx').boundingBox();
+    const cdp = await context.newCDPSession(at);
+    const finger = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y]) => ({ x: screen.x + x, y: screen.y + y })) });
+    const swipe = async ([x0, y0], [x1, y1]) => {
+      await finger('touchStart', [x0, y0]);
+      for (let k = 1; k <= 7; k++) await finger('touchMove', [x0 + (x1 - x0) * k / 7, y0 + (y1 - y0) * k / 7]);
+      await finger('touchEnd');
+      await at.waitForTimeout(300);
+    };
+    return { context, page: at, width: screen.width, swipe,
+             held: (name) => at.evaluate((n) => window.__module.exports[n](), name),
+             tap: async (x, y) => { await at.touchscreen.tap(screen.x + x, screen.y + y); await at.waitForTimeout(300); },
+             typing: () => at.evaluate(() => document.activeElement?.tagName === 'INPUT') };
+  };
+
+  const phone = await touch(390, 844);
+  await phone.swipe([250, 560], [250, 360]);
+  // the swipe is longer than what the table has left to show: it stops at its end
+  check('on a phone a swipe scrolls the table and selects nothing', (await phone.held('offsetY')) > 100 && (await phone.held('selectedRow')) === -1, `${await phone.held('offsetY')} ${await phone.held('selectedRow')}`);
+  await phone.tap(100, 71);                                                              // the list of pivots, then its second row (rows of 44 px)
+  await phone.tap(100, 54 + 34 + 4 + 4 + 44 + 22);
+  check('the pivot is chosen from the list', (await phone.held('pivot')) === 1, String(await phone.held('pivot')));
+  const open = await phone.held('rowsShown');
+  await phone.tap(phone.width - 16 - 22, 71);
+  check('and fold all folds the table to its total', (await phone.held('rowsShown')) < open, `${open} ${await phone.held('rowsShown')}`);
+  if (shot) await phone.page.screenshot({ path: `${shot}/grid-phone.png` });
+  // the booked amount of a line is corrected with the keyboard of the screen: the total's lines, across to their Actual column, a tap on an amount
+  const tabs = await phone.held('tabCount'), total = [phone.width - 16 - 68, 224 + 32 + 14];
+  await phone.tap(...total);
+  await phone.tap(...total);
+  check('two taps on a cell open its lines, and no keyboard', (await phone.held('tabCount')) === tabs + 1 && !(await phone.typing()), String(await phone.held('tabCount')));
+  for (let i = 0; i < 3; i++) await phone.swipe([300, 420], [130, 420]);
+  await phone.tap(200, 224 + 32 + 14);
+  check('a tap on a booked amount opens the on-screen keyboard', await phone.typing());
+  await phone.page.keyboard.type('12');
+  await phone.page.keyboard.press('Enter');
+  await phone.page.waitForTimeout(300);
+  check('and what is typed there is the correction', (await phone.held('corrections')) === 1 && Math.abs((await phone.held('lineAmount')) - 12) < 1e-9, `${await phone.held('corrections')} ${await phone.held('lineAmount')}`);
+  await phone.context.close();
+
+  // `?keyboard=second-tap`: the first tap selects, a tap on the selected cell writes it
+  const later = () => touch(390, 844, '?keyboard=second-tap');
+  const writes = async (at, x, y, what, held) => {
+    await at.tap(x, y);
+    const quiet = !(await at.typing());
+    await at.tap(x, y);
+    check(`where the second tap writes, the first tap on ${what} opens no keyboard and the second writes it`, quiet && (await at.typing()) && (await at.held(held)), `${quiet} ${await at.typing()} ${await at.held(held)}`);
+    await at.page.keyboard.type('12');                                                  // over the old text, which is selected
+    await at.page.keyboard.press('Enter');
+    await at.page.waitForTimeout(300);
+  };
+  const plan = await later();
+  await plan.tap(122, 115);                                                              // Budget, open all, and across to a month
+  await plan.tap(plan.width - 16 - 68, 71);
+  for (let i = 0; i < 2; i++) await plan.swipe([340, 400], [172, 400]);
+  await writes(plan, 300, 410, 'a cell of the plan', 'planEditing');        // rows of a phone: 44 px
+  check('and what is typed is in the plan', (await plan.held('planCells')) === 1, String(await plan.held('planCells')));
+  // what a finger has no key for is a button beside the bar: undo and redo after a step, cancel and keep while writing
+  const first = [plan.width - 16 - 68, 159], second = [plan.width - 16 - 22, 159];
+  if (shot) await plan.page.screenshot({ path: `${shot}/grid-phone-written.png` });
+  await plan.tap(...first);
+  check('the undo button takes the step back', (await plan.held('planCells')) === 0, String(await plan.held('planCells')));
+  await plan.tap(...second);
+  check('and the redo button does it again', (await plan.held('planCells')) === 1, String(await plan.held('planCells')));
+  await plan.tap(300, 410);
+  await plan.tap(300, 410);
+  await plan.page.keyboard.type('99');
+  await plan.page.waitForTimeout(300);
+  if (shot) await plan.page.screenshot({ path: `${shot}/grid-phone-writing.png` });
+  const steps = await plan.held('planSteps');
+  await plan.tap(...first);
+  check('the cancel button throws away what is being written, and the keyboard closes', !(await plan.held('planEditing')) && !(await plan.typing()) && (await plan.held('planSteps')) === steps, `${await plan.held('planEditing')} ${await plan.typing()}`);
+  await plan.tap(300, 410);                                                             // the cell is still the selected one: one tap writes it
+  await plan.page.keyboard.type('34');
+  await plan.tap(...second);
+  check('and the keep button keeps it', !(await plan.held('planEditing')) && (await plan.held('planSteps')) === steps + 1, `${await plan.held('planSteps')} ${steps}`);
+  await plan.context.close();
+  const lines = await later();
+  for (let i = 0; i < 2; i++) await lines.tap(lines.width - 16 - 68, 224 + 32 + 14);     // the total's lines: the second tap on a sum still opens them
+  for (let i = 0; i < 3; i++) await lines.swipe([300, 420], [130, 420]);
+  await writes(lines, 200, 224 + 32 + 14, 'a booked amount', 'lineEditing');
+  check('and what is typed is the correction', (await lines.held('corrections')) === 1 && Math.abs((await lines.held('lineAmount')) - 12) < 1e-9, `${await lines.held('corrections')} ${await lines.held('lineAmount')}`);
+  await lines.context.close();
+
+  // `?columns=actual`: the amount stands first in the lines, in reach without a swipe
+  const amounts = await touch(390, 844, '?columns=actual');
+  for (let i = 0; i < 2; i++) await amounts.tap(amounts.width - 16 - 68, 224 + 32 + 14);
+  if (shot) await amounts.page.screenshot({ path: `${shot}/grid-phone-amounts.png` });
+  await amounts.tap(200, 224 + 32 + 14);
+  check('where the address puts Actual first, an amount is tapped without a swipe', (await amounts.held('lineSelected')) && (await amounts.typing()), `${await amounts.held('lineSelected')} ${await amounts.typing()}`);
+  await amounts.page.keyboard.type('12');
+  await amounts.page.keyboard.press('Enter');
+  await amounts.page.waitForTimeout(300);
+  check('and corrected there', (await amounts.held('corrections')) === 1 && Math.abs((await amounts.held('lineAmount')) - 12) < 1e-9, `${await amounts.held('corrections')} ${await amounts.held('lineAmount')}`);
+  await amounts.context.close();
+
+  const tablet = await touch(1000, 700);
+  await tablet.swipe([500, 480], [500, 320]);
+  check('on a touch screen as wide as a desk a swipe scrolls the table too', (await tablet.held('offsetY')) > 100 && (await tablet.held('selectedRow')) === -1, `${await tablet.held('offsetY')} ${await tablet.held('selectedRow')}`);
+  await tablet.context.close();
   check('no errors in the page console', errors.length === 0, errors.join(' | '));
 } finally { await browser.close(); server.close(); }
 const failed = failures();

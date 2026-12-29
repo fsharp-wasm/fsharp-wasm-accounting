@@ -141,7 +141,7 @@ let model =
         testCase "the cells of a tab are the journal lines: date, account, cost centre, reference and the two amounts" <| fun () ->
             let m = init () |> send [ OpenCell(1, 1) ]
             let d = m.Details.Head
-            Expect.equal (Layout.detailColumns |> Array.length) 5 "five columns"
+            Expect.equal m.Settings.LineColumns.Length 5 "five columns"
             let first = d.Entries.[0]
             Expect.equal (Model.Table.detailRow m d 0).Label (Ledger.dateOf m.Facts first) "the date is the row's"
             Expect.equal (Model.Table.detailCell m d 0 3).Text (Format.amount m.Facts.Values.[0].[first]) "actual"
@@ -340,10 +340,22 @@ let plan =
         testCase "F2 opens a cell with what is in it: the ledger's budget as a number, or the text that was written" <| fun () ->
             let m0 = planModel () |> select 2 4
             let e0 = (m0 |> send [ Key "F2" ]).Editing.Value
-            Expect.equal e0.Text (Value.numberText (Cube.leaf m0.G.Base.Peek 1 2 4)) "the budget of the ledger"
+            Expect.equal e0.Text (Format.editable (Cube.leaf m0.G.Base.Peek 1 2 4)) "the budget of the ledger, in whole cents"
             Expect.equal (e0.Account, e0.Period) (2, 4) "the account and the month"
             let e1 = (m0 |> send [ BeginEdit(Some "=Actual*2"); CommitEdit; Key "F2" ]).Editing.Value
             Expect.equal e1.Text "=Actual*2" "the formula, not its value"
+        testCase "a sum of the ledger opens and copies in whole cents, and a cell kept as it was opened is no step" <| fun () ->
+            let m0 = planModel ()
+            // a cell whose float says more than cents
+            let account, period =
+                Seq.find (fun (a, p) -> (Value.numberText (Cube.leaf m0.G.Base.Peek 1 a p)).Split('.') |> Array.last |> String.length > 2)
+                    (seq { for a in 0 .. 9 do for p in 0 .. 11 -> a, p })
+            let selected = m0 |> select account period
+            let text = (selected |> send [ Key "F2" ]).Editing.Value.Text
+            Expect.isTrue (text.IndexOf '.' < 0 || text.Length - text.IndexOf '.' <= 3) "at most two decimals"
+            Expect.equal (Model.clipboardText selected) (Some text) "and copied as it is opened"
+            let kept = selected |> send [ Key "F2"; Key "Enter" ]
+            Expect.equal (kept.Editing, kept.Steps, Planning.source kept.G account period) (None, 0, "") "Enter on it writes nothing"
         testCase "a formula reads the ledger by name: Actual and Budget are the numbers of that account and month" <| fun () ->
             let m0 = planModel ()
             let m = m0 |> put 4 7 "=Actual*1.1" |> put 4 8 "=Budget+100"
@@ -488,7 +500,7 @@ let scene =
             Expect.stringContains after.Value "Total" "the selected cell is said"
             app.Dispatch(OpenCell(1, 1))
             let tabs = SemanticTree.walk (build ()) |> Array.filter (fun s -> s.Role = Role.Tab)
-            Expect.equal tabs.Length 3 "the pivot, the history and the lines of the cell"
+            Expect.equal tabs.Length 4 "the pivot, the history, the charts and the lines of the cell"
             Expect.isTrue (tabs |> Array.exists (fun s -> s.Selected && s.Name <> "Pivot")) "the new tab is the one on show"
         testCase "the History tab is a table of its own, and builds with no step on the tape too" <| fun () ->
             let app = App.create TextEngine.approximate 5000 clock
@@ -501,6 +513,127 @@ let scene =
             let app = App.create TextEngine.approximate 1000 clock
             app.Build(0.0f, Vec2.create 900.0f 600.0f) |> ignore
             Expect.equal app.Model.Viewport (Vec2.create 900.0f 600.0f) "the size"
+    ]
+
+// ── the charts: the same numbers as the table, and a press on a part opens its lines ──
+
+let private periodOf (m: Model) (year: int) : int = Report.period m.Facts.Dimensions.[Ledger.Periods].Tree year
+
+/// What the lines of the tab on show add up to (the Actual amounts).
+let private onShow (m: Model) : float = (m.Details |> List.find (fun d -> d.Id = m.Tab)).Entries |> Array.sumBy (fun line -> m.Facts.Values.[0].[line])
+
+let charts =
+    testList "Charts" [
+        testCase "the money flow holds what comes in and goes out: every node between gives as much as it takes, and the result closes it" <| fun () ->
+            let m = init ()
+            let n = Report.flow m.G.Accounts.Peek 0 0
+            let sum (ends: int[]) (node: int) = Seq.sum (seq { for e in 0 .. n.From.Length - 1 do if ends.[e] = node then yield n.Weights.[e] })
+            for node in 0 .. n.Names.Length - 1 do
+                let into, out = sum n.To node, sum n.From node
+                if into > 0.0 && out > 0.0 then Expect.approxEqual into out 1e-4 n.Names.[node]
+            let total = Cube.value m.G.Accounts.Peek 0 0 0
+            let result = if total < 0.0 then "Loss" else "Profit"
+            let at = (Network.index result n).Value
+            Expect.approxEqual (sum n.From at + sum n.To at) (abs total) 1e-4 "the result is the total of the table"
+        testCase "the size of an account is what was booked on it, without its sign, and the plan is in the budget" <| fun () ->
+            let m = planModel ()
+            let size (measure: int) (m: Model) = (Report.accounts m.G.Accounts.Peek measure 0).[0]
+            Expect.approxEqual (size 0 m) (abs (Cube.value m.G.Accounts.Peek 0 m.G.Accounts.Peek.RowTree.LeafNodes.[0] 0)) 1e-6 "Actual"
+            // read before the step: the plan is one graph that the models of a run share
+            let budget, actual = size 1 m, size 0 m
+            let planned = put 0 0 "1000000000" m
+            Expect.isTrue (size 1 planned > budget + 900000000.0) "a planned month is in the size of the account"
+            Expect.approxEqual (size 0 planned) actual 1e-6 "Actual is not planned"
+        testCase "the costs of the places are the costs of the ledger, year by year" <| fun () ->
+            let m = init ()
+            let costs = Report.costs m.Facts
+            let spent (year: int) = Report.places costs 0 (periodOf m year) |> Array.sumBy snd
+            let revenue = Cube.value m.G.Accounts.Peek 0 m.G.Accounts.Peek.RowTree.Nodes.[0].Children.[0] 0
+            Expect.approxEqual (spent 0) (revenue - Cube.value m.G.Accounts.Peek 0 0 0) 1e-4 "revenue less the result"
+            Expect.approxEqual (spent 1 + spent 2) (spent 0) 1e-4 "the years add up"
+            Expect.equal (Report.places costs 0 0).Length Ledger.centreLocations.Length "every cost centre has its place"
+        testCase "a pressed part is the node it names: the particular one of a path or of a flow, a centre by its name, nothing for the result" <| fun () ->
+            let f = (init ()).Facts
+            let label (dim: int, node: int) = f.Dimensions.[dim].Tree.Nodes.[node].Label
+            let picked chart names = Report.picked f chart names |> Option.map label
+            Expect.equal (picked Accounts [| "Revenue"; "Revenue / Services"; "Revenue / Services / 4011 Support" |]) (Some "4011 Support") "a leaf of the treemap"
+            Expect.equal (picked Accounts [| "Operating expenses"; "Operating expenses / IT" |]) (Some "IT") "a group, though an account is called like other things"
+            Expect.equal (picked Flow [| "Product sales"; "Money in" |]) (Some "Product sales") "the flow out of a group"
+            Expect.equal (picked Flow [| "Money in"; "Financial" |]) (Some "Financial") "the flow into a class"
+            Expect.equal (picked Flow [| "Money in"; "Profit" |]) None "no account"
+            Expect.equal (picked Places [| "Tokyo" |]) (Some "Tokyo") "a place"
+        testCase "a pressed place opens its cost lines of the year in a tab, the same tab the second time" <| fun () ->
+            let m = init () |> send [ Select "charts"; ShowChart Places; ShowYear 2; ChartPick [| "Berlin" |] ]
+            Expect.equal (m.Details |> List.map (fun d -> d.Title)) [ "Berlin · 2026" ] "named after the place and the year"
+            let _, map = m.Costs.Value
+            let cost = Report.places map 0 (periodOf m 2) |> Array.find (fun (name, _) -> name = "Berlin") |> snd
+            Expect.approxEqual (-(onShow m)) cost 1e-4 "the lines add up to what the map says"
+            let again = m |> send [ Select "charts"; ChartPick [| "Berlin" |] ]
+            Expect.equal again.Details.Length 1 "no second tab"
+            Expect.equal again.Tab m.Tab "and it is on show"
+        testCase "a corrected line is on the map when the map is on show" <| fun () ->
+            let m = init () |> send [ Select "charts"; ShowChart Places; ChartPick [| "Paris" |] ]
+            let line = (m.Details.Head).Entries.[0]
+            let spent (m: Model) = Report.places (snd m.Costs.Value) 0 0 |> Array.sumBy snd
+            // read now: the correction is written into the ledger's array
+            let before, amount = spent m, m.Facts.Values.[0].[line]
+            let next = m |> send [ GridState(m.Tab, { Grid.start with Selected = Some(0, 3) }); Key "0"; Key "Enter"; Select "charts" ]
+            Expect.approxEqual (spent next) (before + amount) 1e-4 "a line of costs set to nothing is gone from the costs"
+        testCase "the charts are built on the page: the choices, the years, and a press on the treemap opens lines" <| fun () ->
+            let app = App.create TextEngine.approximate 5000 clock
+            let window = Vec2.create 1280.0f 800.0f
+            app.Dispatch(Select "charts")
+            for chart, _ in Report.charts do
+                app.Dispatch(ShowChart chart)
+                let names = SemanticTree.walk (app.Build(0.0f, window)) |> Array.filter (fun s -> s.Role = Role.Tab) |> Array.map (fun s -> s.Name)
+                for wanted in [ "Charts"; "Money flow"; "Accounts"; "Places"; "Both years"; "2026" ] do
+                    Expect.isTrue (Array.contains wanted names) wanted
+            app.Dispatch(ShowChart Accounts)
+            let room = Layout.gridRect window
+            let at = Vec2.create (room.X + room.W * 0.5f) (room.Y + room.H * 0.5f)
+            Hit.Dispatcher().Handle(app.Build(0.0f, window), PointerDown(at, 0)) |> ignore
+            Expect.equal app.Model.Details.Length 1 "the lines of the account under the pointer"
+            Expect.equal app.Model.Tab app.Model.Details.Head.Id "on show"
+        testCase "the choices fit a phone, one below the other" <| fun () ->
+            let app = App.create TextEngine.approximate 1000 clock
+            let window = Vec2.create 390.0f 800.0f
+            app.Dispatch(Select "charts")
+            let scene = app.Build(0.0f, window)
+            let nodes = SemanticTree.collect (Resolve.resolve TextEngine.approximate 10000.0f scene)
+            let boundsOf (name: string) = (nodes |> Array.find (fun n -> n.Info.Role = Role.TabList && n.Info.Name = name)).Bounds
+            let which, year = boundsOf "Chart", boundsOf "Year"
+            Expect.isTrue (year.Y >= which.Y + which.H) "below"
+            Expect.isTrue (which.X + which.W <= window.X && year.X + year.W <= window.X) "inside the window"
+        testCase "a narrow page has its pivot in a list and its measures in one frame, inside the window" <| fun () ->
+            let app = App.create TextEngine.approximate 1000 clock
+            let window = Vec2.create 390.0f 800.0f
+            let shown () =
+                SemanticTree.collect (Resolve.resolve TextEngine.approximate 10000.0f (app.Build(0.0f, window)))
+            let find (role: Role) (name: string) = shown () |> Array.find (fun n -> n.Info.Role = role && n.Info.Name = name)
+            let inside (n: SemanticNode) = n.Bounds.X >= 0.0f && n.Bounds.X + n.Bounds.W <= window.X
+            let pivots, measures = find Role.ComboBox "Pivot", find Role.TabList "Measure"
+            let openAll, foldAll = find Role.Button "Open all", find Role.Button "Fold all"
+            Expect.isTrue (List.forall inside [ pivots; measures; openAll; foldAll ]) "nothing runs out of the window"
+            Expect.isTrue (pivots.Bounds.X + pivots.Bounds.W <= openAll.Bounds.X && openAll.Bounds.X + openAll.Bounds.W <= foldAll.Bounds.X) "side by side, not over each other"
+            pivots.Info.Act SemanticAction.Activate
+            Expect.isTrue app.Model.PivotMenu "the list is open"
+            (find Role.Option "Cost centres × Periods").Info.Act SemanticAction.Activate
+            Expect.equal (app.Model.Pivot, app.Model.PivotMenu) (1, false) "chosen, and closed"
+            app.Dispatch TogglePivots
+            app.Dispatch(SetMeasure 1)
+            Expect.isFalse app.Model.PivotMenu "anything else that is done closes it"
+        testCase "the narrowest phone has its measures under short names" <| fun () ->
+            let app = App.create TextEngine.approximate 1000 clock
+            let window = Vec2.create 320.0f 640.0f
+            let nodes = SemanticTree.collect (Resolve.resolve TextEngine.approximate 10000.0f (app.Build(0.0f, window)))
+            let measures = nodes |> Array.find (fun n -> n.Info.Role = Role.TabList && n.Info.Name = "Measure")
+            Expect.isTrue (measures.Bounds.X + measures.Bounds.W <= window.X) "inside the window"
+            Expect.isTrue (nodes |> Array.exists (fun n -> n.Info.Role = Role.Tab && n.Info.Name = "Var. %")) "the variance in per cent"
+        testCase "the table of a narrow page keeps a column beside its row header" <| fun () ->
+            let narrow = init () |> send [ Resize(Vec2.create 390.0f 800.0f) ]
+            let frame = Model.mainFrame narrow
+            Expect.isTrue (frame.Width - frame.Metrics.HeaderWidth >= frame.Metrics.ColWidth) "one column at the least"
+            Expect.equal (Model.mainFrame (init ())).Metrics Layout.mainMetrics "a wide page is as it was"
     ]
 
 // ── the ledger: the booked amount of a journal line, corrected in the tab of the lines ──
@@ -521,6 +654,53 @@ let private correctTo (r: int) (text: string) (m: Model) : Model = m |> linesTab
 
 let correcting =
     testList "Ledger lines" [
+        testCase "a finger has buttons for what it has no key for: keep and cancel while writing, undo after a step" <| fun () ->
+            let page = App.create TextEngine.approximate 3000 clock
+            let tools () =
+                SemanticTree.walk (page.Build(0.0f, Vec2.create 390.0f 800.0f)) |> Array.choose (fun s -> if s.Role = Role.Button && (s.Id.StartsWith "edit/" || s.Id.StartsWith "steps/") then Some(s.Id, s.Disabled) else None) |> List.ofArray
+            page.Dispatch(SetMeasure 1)
+            page.Dispatch(Fold true)
+            let m = page.Model
+            let account = Seq.find (fun r -> (Model.Plan.leafAt m r 3).IsSome) (seq { 0 .. m.Rows.Length - 1 })
+            page.Dispatch(GridState("pivot", { m.Main with Selected = Some(account, 3) }))
+            Expect.equal (tools ()) [] "nothing to take back, nothing being written"
+            page.Dispatch(Key "F2")
+            Expect.equal (tools ()) [ "edit/cancel", false; "edit/keep", false ] "while writing"
+            page.Dispatch(Key "7")
+            page.Dispatch(Key "Enter")
+            Expect.equal (tools ()) [ "steps/undo", false; "steps/redo", true ] "after a step"
+            page.Finger false
+            Expect.equal (tools ()) [] "a mouse has its keys"
+
+        testCase "the keyboard of the platform is asked for where something is written, and only there" <| fun () ->
+            let m = init () |> send [ SetMeasure 1 ]
+            Expect.equal (View.keyboard (Some "grid") m) 0 "no cell is selected"
+            let line = linesTab 0 m
+            Expect.equal (View.keyboard (Some "grid") (planModel () |> select 0 0)) 1 "a cell of the plan"
+            Expect.equal (View.keyboard (Some "grid") line) 1 "the booked amount of a line"
+            Expect.equal (View.keyboard (Some "measure/1") line) 0 "a button has the focus"
+            Expect.equal (View.keyboard None line) 0 "nothing has it"
+
+        testCase "the order of the columns of the lines is a setting: what is named comes first, none is lost, and the amount is corrected where it is" <| fun () ->
+            let order (names: string) = LineColumn.ofNames names |> List.ofArray
+            Expect.equal (order "") (List.ofArray LineColumn.standard) "as it stands"
+            Expect.equal (order "Actual, centre,nonsense,actual") [ LineColumn.Actual; LineColumn.CostCentre; LineColumn.Account; LineColumn.Reference; LineColumn.Budget ] "named first, once"
+            let query = dict [ "keyboard", "second-tap"; "columns", "actual" ]
+            let asked = Settings.ofQuery (fun name -> if query.ContainsKey name then query.[name] else "")
+            Expect.equal (asked.TypeOn, List.head (List.ofArray asked.LineColumns)) (TypeOn.SecondTap, LineColumn.Actual) "both from the address"
+            let lines = linesTab 0 (init () |> send [ SetMeasure 1 ])
+            let moved = lines |> send [ Configure { Settings.standard with LineColumns = asked.LineColumns } ]
+            let d = moved.Details |> List.find (fun d -> d.Id = moved.Tab)
+            Expect.equal (d.Grid.Selected, (Model.Lines.selected moved)) (None, None) "the cell that was selected is another one now"
+            Expect.equal ((Model.Table.detailCol moved 0).Label, (Model.Table.detailCell moved d 0 0).Text) ("Actual", Format.amount moved.Facts.Values.[0].[d.Entries.[0]]) "the amount stands first"
+            let picked (c: int) = Model.Lines.selected (moved |> send [ GridState(d.Id, { d.Grid with Selected = Some(0, c) }) ])
+            Expect.equal (picked 0, picked 3) (Some d.Entries.[0], None) "and is corrected there"
+
+        testCase "where the second tap writes, a selected cell asks for no keyboard until it is written" <| fun () ->
+            Expect.equal (TypeOn.ofName "second-tap", TypeOn.ofName "", TypeOn.ofName "nonsense") (TypeOn.SecondTap, TypeOn.FirstTap, TypeOn.FirstTap) "the names of the setting"
+            for m in [ planModel () |> select 0 0; linesTab 0 (init () |> send [ SetMeasure 1 ]) ] |> List.map (send [ Configure { Settings.standard with TypeOn = TypeOn.SecondTap } ]) do
+                Expect.equal (View.keyboard (Some "grid") m) 0 "selected"
+                Expect.equal (View.keyboard (Some "grid") (m |> send [ Key "F2" ])) 1 "written"
         testCase "a corrected amount is the booked amount of the line, and every total above it moves by the difference" <| fun () ->
             let m0 = init () |> send [ Fold true ]
             let line = lineAt (linesTab 3 m0) 3
@@ -746,6 +926,29 @@ let private click (app: WorkbenchApp) (window: Vec2) (id: string) =
 
 let workbench =
     testList "Workbench" [
+        testCase "a finger screen has rows for a thumb in every ledger, and a later touch moves nothing" <| fun () ->
+            let app = newApp ()
+            let rows () = app.Model.Books |> List.map (fun b -> (Model.mainFrame b.Ledger).Metrics.RowHeight)
+            app.Dispatch(Pick "p2")
+            app.Finger true
+            app.Dispatch(Pick "p3")
+            app.Finger false
+            Expect.equal (rows ()) [ 44.0f; 44.0f ] "the open book and the later one, and after a mouse too"
+            let mouse = newApp ()
+            mouse.Finger false
+            mouse.Dispatch(Pick "p2")
+            mouse.Finger true
+            Expect.equal (mouse.Model.Books |> List.map (fun b -> (Model.mainFrame b.Ledger).Metrics.RowHeight)) [ Grid.metrics.RowHeight ] "a desk stays a desk"
+
+        testCase "the settings are of every ledger, of one that is opened later too" <| fun () ->
+            let app = newApp ()
+            let settings () = app.Model.Books |> List.map (fun b -> b.Ledger.Settings)
+            app.Dispatch(Pick "p2")
+            let set = { TypeOn = TypeOn.SecondTap; LineColumns = LineColumn.ofNames "actual" }
+            app.Dispatch(WbConfigure set)
+            app.Dispatch(Pick "p3")
+            Expect.equal (settings ()) [ set; set ] "the open book and the later one"
+
         testCase "it starts with the tree and no book: the shell, one section, the groups open, a word where the ledger will be" <| fun () ->
             let app = newApp ()
             let nodes = nodesOf app wide
@@ -898,6 +1101,18 @@ let workbench =
             app.Dispatch(WbKey("Escape", true))
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Acme Inc 2"; "Acme Inc" ] "Escape leaves it"
             Expect.equal app.State.Focus (Some "wb/tree/p3") "and the focus is back on the row"
+        testCase "Space and Enter are the name's while it is typed: they come through the toolkit, which does not press the field with them" <| fun () ->
+            let app = newApp ()
+            app.Dispatch(Pick "p3")
+            app.Dispatch(BeginRename)
+            let press (key: string) = Hit.Dispatcher().Handle(app.Build(0.0f, wide), KeyDown key) |> ignore
+            app.Dispatch(WbText("A", true))
+            press " "
+            app.Dispatch(WbText("B", true))
+            Expect.equal (app.Model.Renaming |> Option.map (fun r -> r.Text)) (Some "A B") "the space is in the name"
+            press "Enter"
+            Expect.equal app.Model.Renaming None "Enter ends it"
+            Expect.equal (entryNames app "g1") [ "Acme GmbH"; "A B"; "Acme Inc" ] "and the entry has the name"
         testCase "text is what the platform typed: an umlaut or an AltGr character goes into the name as it is, a control character does not, and nothing is typed without a name" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p3")
@@ -1314,4 +1529,4 @@ let desktop =
             finally (if System.IO.Directory.Exists dir then System.IO.Directory.Delete(dir, true))
     ]
 
-let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene ]
+let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene; charts ]

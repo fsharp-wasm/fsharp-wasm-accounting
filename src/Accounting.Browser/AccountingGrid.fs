@@ -6,6 +6,8 @@
 ///   onKey(kind)                     kind 0 down, 1 up; the key name is fetched with Gfx.pendingKey
 ///   onChord()                       a chord (Ctrl+C, Ctrl+V, Ctrl+Left ...), fetched with Gfx.pendingKey: a copy, a cut and a paste go through the clipboard, the others are keys
 ///   onText()                        what the person typed (the character, as the platform made it), fetched with Gfx.pendingKey; the glue sends characters here and the other keys to onKey
+///   onFinger(finger)                what points, 1 a finger, 0 a mouse or a pen: a finger moves the table, a mouse selects in it
+///   keyboard()                      asked after a tap of a finger: 1 where what has the focus is typed into, and the glue opens the on-screen keyboard
 ///   frame(nowMs)                    build, resolve, draw (when the model changed, an event was taken: see CanvasHost.Frame)
 ///   lines()                         how many journal lines there are
 ///   generatedMs(), pivotMs()        what making the lines and the last turn of the table took
@@ -29,6 +31,8 @@ type Page() =
     let host = CanvasHost text
     let app = App.create text Lines Gfx.now
     let mutable seen = -1
+    // what the address sets of a ledger: `?keyboard=second-tap&columns=actual` (see `Settings`)
+    do app.Dispatch(Configure(Settings.ofQuery Browser.Location.queryParam))
 
     // the plan is kept in the store that the address asks for (the browser's storage unless it says another): see `Keep.plan`
     let keep = Keep.plan (Browser.Stores.ofLocation "accounting/") "plan" app
@@ -36,6 +40,11 @@ type Page() =
     member _.App = app
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
+    /// The pointer is another one: the scene is built again before its event, so that it meets the handlers that know.
+    member _.Finger(finger: bool) =
+        app.Finger finger
+        host.Invalidate()
+    member _.Keyboard = View.keyboard app.State.Focus app.Model
     member _.Writes = keep.Writes
 
     /// Open the plan that was saved, if there is one.
@@ -93,6 +102,12 @@ let onKey (kind: int) : unit =
     let key = Gfx.pendingKey ()
     page.Input(if kind = 0 then KeyDown key else KeyUp key) |> ignore
 
+[<CompiledName("onFinger")>]
+let onFinger (finger: int) : unit = page.Finger(finger <> 0)
+
+[<CompiledName("keyboard")>]
+let keyboard () : int = page.Keyboard
+
 [<CompiledName("onText")>]
 let onText () : unit = page.Input(TextInput(Gfx.pendingKey ())) |> ignore
 
@@ -119,7 +134,7 @@ let rowsShown () : int = page.App.Model.Rows.Length
 let colsShown () : int = page.App.Model.Cols.Length
 
 [<CompiledName("tabCount")>]
-let tabCount () : int = 2 + page.App.Model.Details.Length
+let tabCount () : int = 3 + page.App.Model.Details.Length
 
 [<CompiledName("pivot")>]
 let pivot () : int = page.App.Model.Pivot
@@ -127,11 +142,11 @@ let pivot () : int = page.App.Model.Pivot
 [<CompiledName("measure")>]
 let measure () : int = page.App.Model.Measure
 
-/// The tab on show: 0 is the pivot table, 1 the history of the plan, n + 1 the n-th tab of lines.
+/// The tab on show: 0 is the pivot table, 1 the history of the plan, 2 the charts, n + 2 the n-th tab of lines.
 [<CompiledName("activeTab")>]
 let activeTab () : int =
     let m = page.App.Model
-    if m.Tab = "pivot" then 0 elif m.Tab = "history" then 1 else 2 + (m.Details |> List.findIndex (fun d -> d.Id = m.Tab))
+    if m.Tab = "pivot" then 0 elif m.Tab = "history" then 1 elif m.Tab = "charts" then 2 else 3 + (m.Details |> List.findIndex (fun d -> d.Id = m.Tab))
 
 /// How far the table on show is scrolled, in pixels.
 [<CompiledName("offsetY")>]
@@ -159,6 +174,13 @@ let selectedCol () : int =
     match page.App.Model.Main.Selected with
     | Some(_, c) -> c
     | None -> -1
+
+/// The chart on show in the Charts tab (0 the money flow, 1 the accounts, 2 the places) and its year (0 both).
+[<CompiledName("chart")>]
+let chart () : int = match page.App.Model.Chart with Flow -> 0 | Accounts -> 1 | Places -> 2
+
+[<CompiledName("chartYear")>]
+let chartYear () : int = page.App.Model.Year
 
 [<CompiledName("frame")>]
 let frame (nowMs: float) : unit = page.Frame nowMs

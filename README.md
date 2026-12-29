@@ -5,7 +5,7 @@
 <!-- /status -->
 
 <!-- platform -->
-> **Part of the [fsharp-wasm platform](https://fsharp-wasm.github.io/projects/)**: applications. Builds on [core](https://github.com/fsharp-wasm/fsharp-wasm-core), [graphics](https://github.com/fsharp-wasm/fsharp-wasm-graphics), [runtime](https://github.com/fsharp-wasm/fsharp-wasm-runtime).
+> **Part of the [fsharp-wasm platform](https://fsharp-wasm.github.io/projects/)**: applications. Builds on [core](https://github.com/fsharp-wasm/fsharp-wasm-core), [graphics](https://github.com/fsharp-wasm/fsharp-wasm-graphics), [gui](https://github.com/fsharp-wasm/fsharp-wasm-gui), [runtime](https://github.com/fsharp-wasm/fsharp-wasm-runtime).
 > [All projects](https://fsharp-wasm.github.io/projects/) · [Roadmap](https://fsharp-wasm.github.io/docs/roadmap/) · [Tests](https://fsharp-wasm.github.io/tests/) · [Benchmarks](https://fsharp-wasm.github.io/benchmarks/) · [Live demos](https://fsharp-wasm.github.io/demos/)
 
 An accounting grid: a ledger of **one million journal lines** as a pivot table that **folds its rows and columns to their totals**, turns (accounts, cost centres, periods), shows
@@ -16,6 +16,22 @@ Actual, Budget and the variance between them, and opens **the lines behind any c
 
 ![The journal lines behind a cell, in a tab](docs/images/accounting-grid-lines.png)
 
+## The charts
+
+The **Charts** tab draws the same ledger (2026-12-25), in **Actual** or in **Budget** as chosen above the table (a variance is no quantity to draw; Actual is shown), for both years or one:
+
+- **Money flow**: the groups of revenue into one, out of it the classes of costs and their groups, and what was missing (the loss) or is left (the profit). A Sankey diagram.
+- **Accounts**: every account as large as what was booked on it, inside its group and class. A treemap.
+- **Places**: the cost centres on a world map, each as large as its costs. The map shows the ledger's budget and the booked amounts; the plan is by account and month, so it is not in it.
+
+A **press on a part** (a band, a block, a place) opens its journal lines as a tab, as a cell of the table does. The figures are those of `FSharp.Graphics.Figures`, drawn on the page by `Chart.figureWith` of `FSharp.Gui.Charts`; what
+they show is taken from the cubes by `src/Accounting/Report.fs`, which draws nothing and is tested against the totals of the table.
+
+![The money flow of the ledger as a Sankey diagram](docs/images/accounting-charts.png)
+
+A frame while the pointer moves over a chart, measured 2026-12-25 in a headless Chromium without a GPU (300 frames each, one run): money flow 0.5 ms median (1.5 ms at the 95th percentile), accounts 0.6 ms (1.4 ms), the map 3.9 ms (7.2 ms).
+The charts and the world map made the grid's module larger: 1.53 MB, 402 KB with gzip (measured 2026-12-26; before the charts: 636 KB and 217 KB, which includes the newer versions of the libraries underneath).
+
 ## The workbench: a tree of projects
 
 `web/workbench.html` puts the same ledger into the application shell of [`FSharp.Gui`](https://github.com/fsharp-wasm/fsharp-wasm-gui): on the left a **tree of projects** (groups, and the companies in them), on the right
@@ -25,7 +41,11 @@ click on the project again shows it; closing a tab closes the book, not the proj
 - The tools above the tree work on what is selected: **New project**, **New group** (into the selected group, or beside the selected project), **Rename** (**F2**), **Delete** (**Delete**; it asks first, and **Escape** says no),
   and **Move up**, **Move down**, **Move into the group above**, **Move out of its group**. Every tool is on a toolbar, so Left, Right, Home and End walk them; each one that cannot work now is off.
 - A name that is asked for starts out selected: the first character typed replaces it. A name, a cell of the plan and a corrected amount are one kind of line of text (`TextBuf` of `FSharp.Wasm.Edit`): the arrows, **Home** and **End** move the caret, **Shift** extends a selection, **Ctrl** with the arrows, **Backspace** and **Delete** goes by word, **Ctrl+A** selects all, **Ctrl+C**, **Ctrl+X** and **Ctrl+V** use the clipboard (a paste into a selected cell that is not being written keeps it as one step of the plan), and a press or a drag in the text places the caret or selects. The cell that is written is drawn in its cell, and again in the bar above the table. The module hears text as text (an umlaut, `@` on a German keyboard), not as keys.
-- On a phone (a window narrower than 640 px) there is one pane at a time, the tree or the book, with a way back from the book; a target is as large as a finger (44 px).
+- On a phone (a window narrower than 640 px) there is one pane at a time, the tree or the book, with a way back from the book; a target is as large as a finger (44 px). The page of a ledger (the single page too) then has one control a row: the pivot in a list, the measures in one frame, open all and fold all as two icons; tabs that do not fit move so that the one on show is in the middle. A page between 640 px and about 830 px has this layout too, without the touch theme.
+- On a touch screen of any width a finger drags the table and a tap does what a click does (a mouse selects a range by dragging, as ever); a tap on a cell that can be written (a plan cell, a booked amount) opens the keyboard of the screen.
+- What a finger has no key for is a button beside the bar above the table: **cancel** and **keep** while a cell is written, **undo** and **redo** once there is a step.  The hints there speak of taps.  On a phone, and on a screen whose own pointer is a finger (a tablet), the rows of the tables are 44 px.
+- When that happens is a setting (`Settings.TypeOn`; in the browser `?keyboard=second-tap` in the address): with the first tap, as above, a second one opens the lines behind the cell; with the second tap the first only selects, and the second writes the cell, its old value selected so that typing replaces it (the lines behind a plan cell are then opened from the Actual measure).
+- The columns of the lines behind a cell stand in an order that is a setting too (`Settings.LineColumns`; `?columns=actual` or `?columns=actual,account`): the columns named come first and the others follow, none is hidden. `actual` first puts the amount that is corrected in reach on a phone.  Settings go together: `?keyboard=second-tap&columns=actual`.
 - The workspace is a value (`Workspace`: ids that are never used again, unique names among neighbours, the move of a group into itself refused) and the window is another (`Workbench`), so both are tested without a browser.
 
 ![The workbench: the tree of projects, the book of one of them in a tab](docs/images/accounting-workbench.png)
@@ -55,7 +75,7 @@ costs a frame the same as one of eighty. See [`FSharp.Wasm.Frame`](https://githu
 - **Arrow keys**, Page Up/Down, Home and End move; **Space** folds the row of the cell, **Shift+Space** the column; **Enter** (or a second click) opens the lines behind the cell as a tab;
   the **wheel** scrolls, with **Shift** sideways.
 - **Plan the budget**: on the **Budget** measure of accounts by periods (either way round), select a cell that is one account in one month and type (or **F2**): a number, or a formula that reads other cells (`=A1*2`,
-  `=SUM(A1:C1)`) and the ledger by name (`=Actual*1.1`, `=Budget+100`). **Enter** and **Tab** keep it, **Escape** throws it away, **Delete** empties the cell, **Ctrl+Z** and **Ctrl+Y** take a step back and do it again.
+  `=SUM(A1:C1)`) and the ledger by name (`=Actual*1.1`, `=Budget+100`). A cell opens with what was written into it, or with the ledger's budget in whole cents, and one that is kept as it was opened writes nothing. **Enter** and **Tab** keep it, **Escape** throws it away, **Delete** empties the cell, **Ctrl+Z** and **Ctrl+Y** take a step back and do it again.
   Every total above the cell moves by the difference and the variance follows; a formula marks its cell `ƒ`, a typed number `•`. The **History** tab lists the steps, newest first, with what the engine did for each:
   how many calcs it reached, how many ran, how many it left alone because they came out the same, and how many came out with another value.
 - **Ranges**: **Shift** with the arrows, **Shift+click** and a **drag** select the rectangle between two cells. **Ctrl+C** puts it on the clipboard as a spreadsheet does (tabs between the cells, a plan cell as what it
@@ -72,27 +92,31 @@ costs a frame the same as one of eighty. See [`FSharp.Wasm.Frame`](https://githu
 ## Build and run
 
 ```bash
-git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core lib/wasmecto
-source build/env.sh                      # FSHARP_WASM_CORE_DIR
+npm install                              # the browser glue (@fsharp-wasm/runtime) and Playwright
 
 bash build/test.sh                       # the tests, under .NET
 bash build/build.sh                      # compile to WebAssembly GC: dist/AccountingGrid.wasm and dist/AccountingWorkbench.wasm (or: build.sh grid | workbench)
 bash build/serve.sh                      # http://127.0.0.1:8080/web/ (the grid) and /web/workbench.html (the workbench)
-node tests/e2e/grid.mjs                  # the grid driven in Chromium (npm install first)
+node tests/e2e/grid.mjs                  # the grid driven in Chromium
 node tests/e2e/workbench.mjs             # the workbench driven in Chromium
 node tests/perf/grid.mjs                 # what it costs, as above
 ```
 
-The compiler is not part of this repository: `build/build.sh` takes a release binary (`FSHARP_WASM_BIN`) or a checkout of [fsharp-wasm](https://github.com/fsharp-wasm/fsharp-wasm) (`FSHARP_WASM_DIR`, with `FSHARP_COMPILER` as the compiler's README says).
+The layers are packages at one version (`FwVersion` in `Directory.Build.targets`), the compiler is the .NET tool of `.config/dotnet-tools.json`, the browser glue the npm package of `package.json`. To build against the
+latest state of the layers checked out beside this repository (AGENTS.md of the compiler repository, section 16):
+
+```bash
+eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"
+bash ../fsharp-wasm-core/tools/fw/latest.sh link      # after npm install: the glue of the runtime checkout
+```
 
 | path | what it is |
 |---|---|
-| `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Model` (pivots, folding, tabs, keys, editing), `View` (`page` is a ledger as a page of a window, `view` the single page), `App`, `Workspace` (the tree of projects as a value), `Workbench` (the shell, the explorer, the books) |
+| `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Report` (what the charts show), `Model` (pivots, folding, tabs, keys, editing), `View` (`page` is a ledger as a page of a window, `view` the single page), `App`, `Workspace` (the tree of projects as a value), `Workbench` (the shell, the explorer, the books) |
 | `src/Accounting.Browser`, `src/Accounting.Workbench.Browser` | the modules: the exports that `runtime/gfx.js` calls, and the counts and places the tests read |
 | `tests/Accounting.Tests` | the ledger, the model, the workspace, the workbench and the scene, under .NET |
 | `src/Accounting.Desktop` | the workbench in a native window, and without one for a script; what is kept goes to files |
 | `tests/e2e/grid.mjs`, `tests/e2e/workbench.mjs`, `tests/e2e/persist.mjs`, `tests/e2e/workbench-persist.mjs`, `tests/e2e/persist-surreal.mjs`, `tests/perf/grid.mjs` | the compiled modules in Chromium: what they do, what the grid costs |
-| `lib/*` | submodules: graphics (the scene graph, the canvas host), gui (the widgets: `Grid`, `Tabs`, `Tree`, `Shell`), runtime (the glue), core (`FSharp.Wasm.Frame`, `Formula`, `Graph`, `Live`, the base library), wasmecto (the test framework) |
 
 ## On the desktop
 
@@ -114,7 +138,9 @@ context answers every name with a stub; `FSharp.Graphics.Host.Window` refuses th
 
 - The ledger is made up (a seed makes the same million lines every time); nothing is read from a file or a server yet.
 - The workspace (the tree, the names, which books are open) is in the browser's memory and gone with the page; keeping it belongs to the offline data layer of the platform, which is not there yet.
-- The page of a ledger is laid out for a desktop: on a phone the pivot and measure buttons run past the width of the window and are clipped, as they are on the single page. The tree and the way between tree and book are made for it.
+- A range of cells cannot be selected with a finger.
+- A tablet has the layout of a desktop (its targets are a finger's).  A laptop with a touch screen keeps the small rows.
+- The finger and the keyboard of the screen are checked in Chromium with touch events (`tests/e2e/grid.mjs`), not on a device.
 - The arrow keys walk the tree beyond the part that is on show without scrolling to the row.
 - Only the Budget measure of accounts by periods is written; a plan by cost centre (the cells are per account and month) is not there.
 - What a person did is kept (2026-12-24, `FSharp.Wasm.Store`): the plan of the single page as the log of its steps, and of the workbench its tree and its names, the books that are open and the one on show, and the plan of

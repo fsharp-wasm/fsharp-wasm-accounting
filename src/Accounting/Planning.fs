@@ -29,6 +29,8 @@ type Planning =
       /// the cube of the facts for the axes, and the same with the plan written over the Budget measure
       Raw: Calc<Cube>
       Cube: Calc<Cube>
+      /// accounts × months with the plan written over the Budget measure, whichever way round the table is turned (what the charts read)
+      Accounts: Calc<Cube>
       /// the cells whose value changed in the last step, in the order they were calculated
       Changed: ResizeArray<Change> }
 
@@ -97,18 +99,19 @@ module Planning =
         let changed = ResizeArray<Change>()
         sheet.OnChange <- fun c -> changed.Add c
         // what the plan gives the cube: a number per cell that is one, at the leaf of the account and the leaf of the month, whichever way round the table is
+        let planned (byAccountFirst: bool) : (int * int * float)[] =
+            [| for k in doc.Keys(node, "cells") do
+                 let at = atKey k
+                 match sheet.Read at with
+                 | Value.Number n -> yield (if byAccountFirst then (at.Row, at.Col, n) else (at.Col, at.Row, n))
+                 | _ -> () |]
         let cells () : (int * int * float)[] =
             let (r, c) = axes.Value
             let byAccountFirst = r = Ledger.Accounts && c = Ledger.Periods
-            if byAccountFirst || (r = Ledger.Periods && c = Ledger.Accounts) then
-                [| for k in doc.Keys(node, "cells") do
-                     let at = atKey k
-                     match sheet.Read at with
-                     | Value.Number n -> yield (if byAccountFirst then (at.Row, at.Col, n) else (at.Col, at.Row, n))
-                     | _ -> () |]
-            else [||]
+            if byAccountFirst || (r = Ledger.Periods && c = Ledger.Accounts) then planned byAccountFirst else [||]
         let cube = Cubes.overlay engine raw 1 cells
-        { Doc = doc; Timeline = Timeline(doc); Node = node; Sheet = sheet; Axes = axes; Base = baseCalc; Ledger = ledger; Original = original; Raw = raw; Cube = cube; Changed = changed }
+        let accounts = Cubes.overlay engine baseCalc 1 (fun () -> planned true)
+        { Doc = doc; Timeline = Timeline(doc); Node = node; Sheet = sheet; Axes = axes; Base = baseCalc; Ledger = ledger; Original = original; Raw = raw; Cube = cube; Accounts = accounts; Changed = changed }
 
     /// What was written into the cell of an account and a month ("" when nothing was).
     let source (p: Planning) (account: int) (period: int) : string = textOf (p.Doc.Entry(p.Node, "cells", key account period))

@@ -46,6 +46,10 @@ type Workbench =
       Notice: string
       /// the size of the page of a ledger: what is left of the window beside the tree and under the strip of the books
       BookSize: Vec2
+      /// the settings of every ledger, of those that are opened later too
+      Settings: Settings
+      /// whether the screen's own pointer is a finger, as the host first said it: the ledgers are told, those that are opened later too
+      Thumb: bool voption
       Shift: bool }
 
 type WbMsg =
@@ -83,6 +87,8 @@ type WbMsg =
     | Browse of bool
     /// a message of the ledger of a project
     | InBook of string * Msg
+    /// what the host sets, for every ledger
+    | WbConfigure of Settings
     /// a key that the toolkit did not take, and whether the focus is in the explorer (the tree, its tools, the name that is typed)
     | WbKey of string * bool
     | WbText of string * bool
@@ -111,7 +117,7 @@ module Workbench =
         if Shell.isCompact window then a.W else max 240.0f (min 336.0f (a.W * 0.4f))
 
     /// The theme of a window: a phone is touched.
-    let themeFor (window: Vec2) : Theme = if Shell.isCompact window then Theme.touch Theme.dark else Theme.dark
+    let themeFor (window: Vec2) : Theme = View.themeFor window
 
     /// What is above the page of a ledger: the strip of the books, and in a compact window the row that leads back to the tree.
     let private above (th: Theme) (window: Vec2) : float32 =
@@ -141,6 +147,8 @@ module Workbench =
           Window = Vec2.create 1280.0f 800.0f
           Notice = ""
           BookSize = bookSize Theme.dark (Vec2.create 1280.0f 800.0f)
+          Settings = Settings.standard
+          Thumb = ValueNone
           Shift = false }
 
     let isOpen (wb: Workbench) (id: string) : bool = List.contains id wb.Opened
@@ -198,7 +206,8 @@ module Workbench =
     let private openBook (clock: unit -> float) (wb: Workbench) (e: Entry) : Workbench =
         if (book wb e.Id).IsSome then wb
         else
-            let ledger = update1 clock (fst (Model.initWith e.Lines e.Seed clock)) (Resize wb.BookSize)
+            let pointer = wb.Thumb |> ValueOption.toList |> List.map (UiMsg.Finger >> UiMsg)
+            let ledger = [ Resize wb.BookSize; Configure wb.Settings ] @ pointer |> List.fold (update1 clock) (fst (Model.initWith e.Lines e.Seed clock))
             { wb with Books = wb.Books @ [ { Project = e.Id; Ledger = ledger } ] }
 
     /// A saved workbench taken up: the tree, the groups that are open, the books (made as they are when a project is opened, so that their plans can come after) and the one on show.  A workbench
@@ -326,12 +335,15 @@ module Workbench =
     let rec update (clock: unit -> float) (wb: Workbench) (msg: WbMsg) : Workbench =
         match msg with
         | Gui(UiMsg.Shift v) -> { wb with Shift = v }
+        | Gui(UiMsg.Finger f) when wb.Thumb.IsNone ->
+            { wb with Thumb = ValueSome f; Books = wb.Books |> List.map (fun b -> { b with Ledger = update1 clock b.Ledger (UiMsg(UiMsg.Finger f)) }) }
         | Gui _ -> wb
         | Fit(window, size) ->
             if same size wb.BookSize && same window wb.Window then wb
             else
                 let resized = if same size wb.BookSize then wb else { wb with Books = wb.Books |> List.map (fun b -> { b with Ledger = update1 clock b.Ledger (Resize size) }) }
                 { resized with Window = window; BookSize = size }
+        | WbConfigure s -> { wb with Settings = s; Books = wb.Books |> List.map (fun b -> { b with Ledger = update1 clock b.Ledger (Configure s) }) }
         | WbRestore text -> restore clock wb text
         | WbNotify text -> { wb with Notice = text }
         | Pick id -> pick clock wb id
@@ -416,8 +428,6 @@ module Workbench =
 
     // ── view ───────────────────────────────────────────────────────────────
 
-    let private icon (g: Icon) : Color -> Scene = fun c -> IconScene.view Toolbar.iconSize c g
-
     let private clip (w: float32) (h: float32) (s: Scene) : Scene = Clip(Rect.create 0.0f 0.0f w h, s)
 
     /// The workspace as the nodes of the tree widget: a project says how many lines its books hold, a group how many projects are in it.
@@ -435,7 +445,7 @@ module Workbench =
     let private tools (ui: Ui<WbMsg>) (wb: Workbench) : Toolbar.Entry list * Toolbar.Entry list =
         let free = idle wb
         let on = free && (selected wb).IsSome
-        let tool (id: string) (label: string) (g: Icon) (enabled: bool) (msg: WbMsg) = Toolbar.item id label (icon g) enabled (fun () -> ui.Send msg)
+        let tool (id: string) (label: string) (g: Icon) (enabled: bool) (msg: WbMsg) = Toolbar.item id label (View.icon g) enabled (fun () -> ui.Send msg)
         [ tool "project" "New project" Lucide.filePlus free AddProject
           tool "group" "New group" Lucide.folderPlus free AddGroup
           Toolbar.Separator
@@ -553,7 +563,7 @@ module Workbench =
         let name = match Workspace.find wb.Space wb.Active with Some e -> e.Name | None -> ""
         Group [ rectangle { bounds 0.0f 0.0f w h; fill th.Surface }
                 rectangle { bounds 0.0f (h - 1.0f) w 1.0f; fill th.Border }
-                shift 4.0f ((h - side) * 0.5f) (Toolbar.view ui "wb/back" "Navigation" [ Toolbar.item "back" "Back to the projects" (icon Lucide.listTree) true (fun () -> ui.Send(Browse true)) ])
+                shift 4.0f ((h - side) * 0.5f) (Toolbar.view ui "wb/back" "Navigation" [ Toolbar.item "back" "Back to the projects" (View.icon Lucide.listTree) true (fun () -> ui.Send(Browse true)) ])
                 shift (side + 12.0f) ((h - th.FontSize * 1.2f) * 0.5f) (clip (w - side - 24.0f) (th.FontSize * 1.4f) (Text(name, Ui.textStyle ui th.FontSize th.Text))) ], h
 
     let private brand (ui: Ui<WbMsg>) : Scene =
@@ -593,7 +603,14 @@ module Workbench =
             match wb.Palette with
             | Some p -> Palette.view ui commands wb p window (Palette.look "Type a command: table, measure, new project, undo …") (fun () -> ui.Send ClosePalette) (fun m -> ui.Send m)
             | None -> Empty
-        Ui.rootText ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Group [ Shell.view ui "shell" shell window page; palette ])
+        Ui.rootClaiming (View.claims ("wb/name" :: View.writtenFields) ui) ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Group [ Shell.view ui "shell" shell window page; palette ])
+
+    /// The keyboard of the platform, as `View.keyboard` asks for it: also for the name that is typed and for the command palette.
+    let keyboard (focus: string option) (wb: Workbench) : int =
+        match focus with
+        | Some "wb/name" when wb.Renaming.IsSome -> 1
+        | _ when wb.Palette.IsSome -> 1
+        | _ -> book wb wb.Active |> Option.map (fun b -> View.keyboard focus b.Ledger) |> Option.defaultValue 0
 
     /// The workbench as a program for a host: the window's own messages are `Gui`, a window of another size is told to the workbench together with the size that a ledger gets in it.
     let program (clock: unit -> float) : Program<Workbench, WbMsg> =

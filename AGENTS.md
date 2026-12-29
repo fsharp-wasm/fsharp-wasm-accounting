@@ -6,7 +6,8 @@ How we work is written down once, in the compiler repository: **https://github.c
 - Work on `develop`; `main` takes changes by pull request only (2026-12-19; section 5 of the central file); never rewrite pushed history.
 - Author and committer **Sascha Dewald** (the git identity of the machine), with the `Co-Authored-By` trailer.
 - Do not write it twice: look for what exists in a lower layer first.
+- **Versions on `main`, the latest state on `develop` and on your disk** (section 16 of the central file, 2026-12-26): this repository names what it builds with by version (the libraries as packages at `FwVersion`, the compiler as the tool of `.config/dotnet-tools.json`, the glue from npm), never by submodule or by a path into a sibling; to work against the latest state of the layers: `eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"`. CI has a `pinned` and a `latest` leg, and `main` is decided by the pinned one.
 - Claims are measured and dated; answers to the maintainer are in German; code, comments and commits in English.
-- Nothing outward-facing (deploy, release, pull request, issue) without his go.
+- Nothing outward-facing (deploy, release, issue, secrets) without his go; a push, a pull request and a merge need no go when the checks are green (sections 5 and 17 of the central file).
 
 This repository: the accounting grid, an application of the stack: a ledger of a million journal lines as a pivot table that folds columns and rows to their totals, groups, turns, and opens the lines behind a cell as a tab of its own. The table is the `Grid` and `Tabs` of fsharp-wasm-graphics; the sums are `FSharp.Wasm.Frame` of fsharp-wasm-core. What is accounting's own is here: the chart of accounts, the periods, the measures and the formulas, and the page.

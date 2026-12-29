@@ -6,6 +6,8 @@
 ///   onKey(kind)                     kind 0 down, 1 up; the key name is fetched with Gfx.pendingKey
 ///   onChord()                       a chord (Ctrl+C, Ctrl+V, Ctrl+Left ...), fetched with Gfx.pendingKey: a copy, a cut and a paste go through the clipboard, the others are keys
 ///   onText()                        what the person typed (the character, as the platform made it), fetched with Gfx.pendingKey; the glue sends characters here and the other keys to onKey
+///   onFinger(finger)                what points, 1 a finger, 0 a mouse or a pen: a finger moves the table, a mouse selects in it
+///   keyboard()                      asked after a tap of a finger: 1 where what has the focus is typed into, and the glue opens the on-screen keyboard
 ///   frame(nowMs)                    build, resolve, draw (when the workbench changed, an event was taken: see CanvasHost.Frame)
 module Accounting.Browser.AccountingWorkbench
 
@@ -23,6 +25,8 @@ type Page() =
     let host = CanvasHost text
     let app = Workbench.start text Workspace.demo Gfx.now
     let mutable seen = -1
+    // what the address sets of a ledger: `?keyboard=second-tap&columns=actual` (see `Settings`)
+    do app.Dispatch(WbConfigure(Settings.ofQuery Browser.Location.queryParam))
     // the tree, the open books and the plan of each are kept in the store that the address asks for (the browser's storage unless it says another): see `Keep.WorkbenchKeeper`
     let keep = Keep.WorkbenchKeeper(Browser.Stores.ofLocation "accounting-workbench/", app)
 
@@ -33,6 +37,11 @@ type Page() =
     member _.App = app
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
+    /// The pointer is another one: the scene is built again before its event, so that it meets the handlers that know.
+    member _.Finger(finger: bool) =
+        app.Finger finger
+        host.Invalidate()
+    member _.Keyboard = Workbench.keyboard app.State.Focus app.Model
     member _.Size = Vec2.create host.Width host.Height
 
     /// A chord of the host: a copy and a cut put what is selected on the clipboard, a paste takes the clipboard's text, the others are keys (Ctrl+Left, Ctrl+Backspace, Ctrl+A).
@@ -104,6 +113,12 @@ let onWheel (dx: float) (dy: float) : unit = page.Input(Scroll(Vec2.create (floa
 let onKey (kind: int) : unit =
     let key = Gfx.pendingKey ()
     page.Input(if kind = 0 then KeyDown key else KeyUp key) |> ignore
+
+[<CompiledName("onFinger")>]
+let onFinger (finger: int) : unit = page.Finger(finger <> 0)
+
+[<CompiledName("keyboard")>]
+let keyboard () : int = page.Keyboard
 
 [<CompiledName("onText")>]
 let onText () : unit = page.Input(TextInput(Gfx.pendingKey ())) |> ignore
