@@ -318,6 +318,13 @@ module View =
         | Some("grid" | "cell-edit" | "formula-edit") when writing () -> 1
         | _ -> 0
 
+    /// The fields of a ledger that are written, by the ids the keyboard focus knows them by.
+    let writtenFields = [ "cell-edit"; "formula-edit" ]
+
+    /// Space is text and Enter ends it in a field that is written: the application takes both there (`Ui.rootClaiming`), or the toolkit would press the field with them and they would be lost.
+    let claims (fields: string list) (ui: Ui<'m>) (key: string) : bool =
+        (key = "Space" || key = "Enter") && (match ui.State.Focus with Some f -> List.contains f fields | None -> false)
+
     /// The single-page grid: the page under its own heading, and the keys of the table.
     let view (ui: Ui<Msg>) (size: Vec2) (m: Model) : Scene =
-        Ui.rootText ui (fun k -> ui.Send(Key k)) (fun t -> ui.Send(Key t)) (page ui "Accounting grid" size m)
+        Ui.rootClaiming (claims writtenFields ui) ui (fun k -> ui.Send(Key k)) (fun t -> ui.Send(Key t)) (page ui "Accounting grid" size m)

@@ -1101,6 +1101,18 @@ let workbench =
             app.Dispatch(WbKey("Escape", true))
             Expect.equal (entryNames app "g1") [ "Acme GmbH"; "Acme Inc 2"; "Acme Inc" ] "Escape leaves it"
             Expect.equal app.State.Focus (Some "wb/tree/p3") "and the focus is back on the row"
+        testCase "Space and Enter are the name's while it is typed: they come through the toolkit, which does not press the field with them" <| fun () ->
+            let app = newApp ()
+            app.Dispatch(Pick "p3")
+            app.Dispatch(BeginRename)
+            let press (key: string) = Hit.Dispatcher().Handle(app.Build(0.0f, wide), KeyDown key) |> ignore
+            app.Dispatch(WbText("A", true))
+            press " "
+            app.Dispatch(WbText("B", true))
+            Expect.equal (app.Model.Renaming |> Option.map (fun r -> r.Text)) (Some "A B") "the space is in the name"
+            press "Enter"
+            Expect.equal app.Model.Renaming None "Enter ends it"
+            Expect.equal (entryNames app "g1") [ "Acme GmbH"; "A B"; "Acme Inc" ] "and the entry has the name"
         testCase "text is what the platform typed: an umlaut or an AltGr character goes into the name as it is, a control character does not, and nothing is typed without a name" <| fun () ->
             let app = newApp ()
             app.Dispatch(Pick "p3")

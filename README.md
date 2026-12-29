@@ -110,8 +110,6 @@ eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"
 bash ../fsharp-wasm-core/tools/fw/latest.sh link      # after npm install: the glue of the runtime checkout
 ```
 
-Since 2026-12-26 the released version (0.2.3-preview) lacks what this application uses (the figures and the world map, the desktop hosts as packages, `Format.editable`, the finger of the pointer): until the next release of the platform it builds against the latest state only.
-
 | path | what it is |
 |---|---|
 | `src/Accounting` | the application as a library: `Ledger` (a chart of accounts, cost centres, periods and the lines, made from a seed), `Planning` (the plan as a graph: a document, the cells as a sheet, the cube as a calc), `Report` (what the charts show), `Model` (pivots, folding, tabs, keys, editing), `View` (`page` is a ledger as a page of a window, `view` the single page), `App`, `Workspace` (the tree of projects as a value), `Workbench` (the shell, the explorer, the books) |
