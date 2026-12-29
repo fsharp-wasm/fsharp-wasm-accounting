@@ -603,7 +603,7 @@ module Workbench =
             match wb.Palette with
             | Some p -> Palette.view ui commands wb p window (Palette.look "Type a command: table, measure, new project, undo …") (fun () -> ui.Send ClosePalette) (fun m -> ui.Send m)
             | None -> Empty
-        Ui.rootClaiming (View.claims ("wb/name" :: View.writtenFields) ui) ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Group [ Shell.view ui "shell" shell window page; palette ])
+        Ui.rootText ui (fun k -> if not (Shell.key shell k) then ui.Send(WbKey(k, inExplorer))) (fun t -> ui.Send(WbText(t, inExplorer))) (Group [ Shell.view ui "shell" shell window page; palette ])
 
     /// The keyboard of the platform, as `View.keyboard` asks for it: also for the name that is typed and for the command palette.
     let keyboard (focus: string option) (wb: Workbench) : int =
