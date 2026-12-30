@@ -49,7 +49,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: fsharp-wasm/fsharp-wasm
-          ref: v0.2.6-preview
+          ref: v0.2.7-preview
           path: compiler
           sparse-checkout: |
             tests/Wasm
@@ -100,7 +100,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: fsharp-wasm/fsharp-wasm-core
-          ref: v0.2.6-preview
+          ref: v0.2.7-preview
           path: core
           sparse-checkout: tools/surreal
       - name: The pages against SurrealDB (the embedded engine of its Node package) in Chromium
