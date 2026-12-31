@@ -59,6 +59,9 @@ let periodField (l: Layout) (period: int option) : Form.Field =
     let now = match period with Some y when y < labels.Length -> labels.[y] | _ -> follow
     Form.field "period" "Key values for" (Form.Choice(follow :: labels)) now
 
+/// The switch that stands for the role until accounts say who may approve.
+let approverField (approver: bool) : Form.Field = Form.field "approver" "I may approve budgets" Form.Flag (if approver then "Yes" else "No")
+
 let periodOf (l: Layout) (value: string) : int option = years l |> List.tryFindIndex ((=) value)
 
 let scenarioFields (m: Model) (scenario: int) : Form.Field list =

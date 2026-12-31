@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="Cells.fs" />
     <Compile Include="Config.fs" />
+    <Compile Include="Cycle.fs" />
     <Compile Include="Charts.fs" />
     <Compile Include="Model.fs" />
     <Compile Include="View.fs" />
@@ -21,6 +22,7 @@
   <ItemGroup>
     <PackageReference Include="FSharp.Wasm.Forecast" />
     <PackageReference Include="FSharp.Wasm.Data" />
+    <PackageReference Include="FSharp.Wasm.Persist" />
     <PackageReference Include="FSharp.Wasm.Store" />
     <PackageReference Include="FSharp.Wasm.Edit" />
     <PackageReference Include="FSharp.Wasm.Icons" />

@@ -68,17 +68,25 @@ try {
   await tap(330, 473);
   await tap(308, 218, 'setup');                                          // the gear of the opened cell
   check('the gear of a cell sets up its row', (await ex('onPage')) === 2, String(await ex('onPage')));
+  // the budget's life: sent for review and approved, then nothing is written until it is returned
+  await tap(340, bar);
+  await tap(195, 124, 'review');
+  await tap(195, 124, 'approved');
+  check('the forecast is reviewed and approved as the budget', (await ex('stage')) === 2 && (await ex('budget')) === 1, `${await ex('stage')}`);
+  await tap(48, bar);
+  await tap(330, 473, 'locked');
+  await page.keyboard.type('9');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  check('an approved budget is not written into', (await ex('steps')) === 0, `${await ex('steps')}`);
+  await tap(48, bar);
+
+  await tap(243, bar);
   await tap(140, 84, 'company');                                         // Set up > Company
   // the buttons stand at the end of the page: scrolled there, they are where they are whatever the form above holds
-  const toEnd = async () => {
-    await page.mouse.move(canvas.x + 195, canvas.y + 300);
-    await page.mouse.wheel(0, 2000);
-    await page.waitForTimeout(500);
-  };
-  await toEnd();
-  await tap(195, 393, 'approved');
-  check('the forecast is approved as the budget', (await ex('budget')) === 1);
-  await toEnd();                                                          // "Remove the budget" made the page longer
+  await page.mouse.move(canvas.x + 195, canvas.y + 300);
+  await page.mouse.wheel(0, 2000);
+  await page.waitForTimeout(500);
   if (shots) await page.screenshot({ path: `${shots}/forecast-company-end.png` });
   const [download] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }).catch(() => null), tap(195, 450)]);
   const csv = download ? readFileSync(await download.path(), 'utf8') : '';
@@ -95,7 +103,7 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.__module?.exports?.made, null, { timeout: 60000 });
   await page.waitForTimeout(1200);
-  check('and it is there again after a reload', (await ex('made')) === 1 && (await ex('scenario')) === 2 && (await ex('budget')) === 1, `${await ex('made')} ${await ex('scenario')}`);
+  check('and it is there again after a reload', (await ex('made')) === 1 && (await ex('scenario')) === 2 && (await ex('budget')) === 1 && (await ex('stage')) === 2, `${await ex('made')} ${await ex('scenario')} ${await ex('stage')}`);
   check('no error on the page', errors.length === 0, errors.join(' | '));
 } finally {
   await browser.close();

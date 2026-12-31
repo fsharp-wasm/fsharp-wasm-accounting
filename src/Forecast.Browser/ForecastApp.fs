@@ -16,7 +16,7 @@ type Page() =
     // known gap in its docs/STATUS.md)
     let app =
         let year, month, _ = Dates.civil (int (Browser.Timing.jsNow () / 86_400_000.0))
-        App.create text (if month >= 10 then year + 1 else year) Gfx.now (fun name csv -> Browser.Files.download name "text/csv" csv)
+        App.create text (if month >= 10 then year + 1 else year) Gfx.now Browser.Timing.jsNow (fun name csv -> Browser.Files.download name "text/csv" csv)
     let mutable seen = -1
     // the forecast is kept in the store that the address asks for (the browser's storage unless it says another)
     let keep = Keep.document (Browser.Stores.ofLocation "forecast/") "forecast" app
@@ -52,6 +52,13 @@ let onLeave () : unit = page.Leave()
 /// How often the forecast was written to its store.
 [<CompiledName("budget")>]
 let budget () : int = match page.State.Sheet with Some s when s.Budget.IsSome -> 1 | _ -> 0
+
+/// Where the budget is in its life: 0 draft, 1 in review, 2 approved.
+[<CompiledName("stage")>]
+let stage () : int =
+    match page.State.Sheet with
+    | Some s -> (match Cycle.stage s.Journal with Cycle.Draft -> 0 | Cycle.InReview -> 1 | Cycle.Approved -> 2)
+    | None -> 0
 
 /// Whether the table shows the differences to the budget.
 [<CompiledName("comparing")>]
