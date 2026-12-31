@@ -13,11 +13,13 @@
     <Compile Include="Config.fs" />
     <Compile Include="Model.fs" />
     <Compile Include="View.fs" />
+    <Compile Include="Keep.fs" />
     <Compile Include="App.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Wasm.Forecast" />
     <PackageReference Include="FSharp.Wasm.Data" />
+    <PackageReference Include="FSharp.Wasm.Store" />
     <PackageReference Include="FSharp.Wasm.Edit" />
     <PackageReference Include="FSharp.Wasm.Icons" />
     <PackageReference Include="FSharp.Graphics.Icons" />

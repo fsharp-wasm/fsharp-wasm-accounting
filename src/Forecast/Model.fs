@@ -61,6 +61,10 @@ type Sheet =
 type State =
     { Setup: Setup
       Sheet: Sheet option
+      /// The start page is on show although there is a forecast: it stays until another is created
+      Starting: bool
+      /// What the host has to say: the forecast cannot be saved, or what was saved cannot be read
+      Notice: string
       Viewport: Vec2
       Drawer: bool }
 
@@ -73,6 +77,9 @@ type Msg =
     | SetYear of int
     | Create
     | Restart
+    | Back
+    | Restore of model: FSharp.Wasm.Forecast.Model * scenario: int * pinned: string list
+    | Notify of string
     | Show of Page
     | Drawer of bool
     | ToggleRow of int
@@ -106,6 +113,8 @@ module State =
     let init (year: int) : State =
         { Setup = { Template = "products"; Name = TextBuf.create "My company"; Year = year }
           Sheet = None
+          Starting = false
+          Notice = ""
           Viewport = Vec2.create 1200.0f 800.0f
           Drawer = false }
 
@@ -142,10 +151,9 @@ module State =
             | _ -> None
         { s with Problems = Forecast.problems f; Shortfall = shortfall }
 
-    let private sheet (compact: bool) (m: State) (setup: Setup) : Sheet =
-        let name = setup.Name.Text.Trim()
-        let model = Templates.make setup.Template (if name = "" then "My company" else name) setup.Year months
-        let f = Forecast.create model 0
+    /// A sheet of a model, looked at as a newly opened one is.
+    let private sheetOf (compact: bool) (model: FSharp.Wasm.Forecast.Model) (scenario: int) : Sheet =
+        let f = Forecast.create model scenario
         // a phone shows the years; a wider window has the quarters of the first year too
         let opened = if compact then Set.empty else Set.ofList [ f.Layout.Cols.[Layout.yearCol f.Layout 0].Key ]
         { Forecast = f
@@ -167,6 +175,13 @@ module State =
           Pinned = [ "Revenue"; "EBITDAMargin"; "NetIncome"; "Cash" ]
           SetupOffset = 0.0f }
         |> checkedSheet
+
+    /// A new forecast; the one that was open is a step back from it.
+    let private create (compact: bool) (m: State) : State =
+        let name = m.Setup.Name.Text.Trim()
+        let made = sheetOf compact (Templates.make m.Setup.Template (if name = "" then "My company" else name) m.Setup.Year months) 0
+        let past = match m.Sheet with Some old -> old.Forecast.Model :: old.Past | None -> []
+        { m with Sheet = Some { made with Past = past }; Starting = false }
 
     let private toggle (key: string) (set: Set<string>) : Set<string> = if Set.contains key set then Set.remove key set else Set.add key set
 
@@ -307,8 +322,13 @@ module State =
         | NameText t -> { m with Setup = { m.Setup with Name = TextBuf.create (TextBuf.line t) } }
         | NameCaret(i, extend) -> { m with Setup = { m.Setup with Name = TextBuf.moveTo i extend m.Setup.Name } }
         | SetYear y -> { m with Setup = { m.Setup with Year = max 1990 (min 2100 y) } }
-        | Create -> { m with Sheet = Some(sheet compact m m.Setup) }
-        | Restart -> { m with Sheet = None; Drawer = false }
+        | Create -> create compact m
+        | Restart -> { m with Starting = true; Drawer = false }
+        | Back -> { m with Starting = false }
+        | Restore(model, scenario, pinned) ->
+            let restored = sheetOf compact model scenario
+            { m with Sheet = Some { restored with Pinned = pinned }; Starting = false; Notice = "" }
+        | Notify text -> { m with Notice = text }
         | Show page -> { onSheet (fun s -> { s with Page = page; ScenarioOpen = false; Form = Form.start; Refused = "", "" }) m with Drawer = false }
         | Drawer isOpen -> { m with Drawer = isOpen }
         | ToggleRow i ->
@@ -354,13 +374,13 @@ module State =
                 checkedSheet { s with Forecast = Forecast.useScenario s.Forecast i; ScenarioOpen = false; Target = None; Message = "" })
         | Key(name, shift) ->
             match m.Sheet with
-            | Some _ -> m |> onSheet (onKey name shift)
-            | None when name = "Enter" -> { m with Sheet = Some(sheet compact m m.Setup) }
-            | None ->
+            | Some _ when not m.Starting -> m |> onSheet (onKey name shift)
+            | _ when name = "Enter" -> create compact m
+            | _ ->
                 match TextBuf.key shift name m.Setup.Name with
                 | Some buf -> { m with Setup = { m.Setup with Name = buf } }
                 | None -> m
         | Typed text ->
             match m.Sheet with
-            | Some _ -> m |> onSheet (fun s -> if s.Page = SetUp then { s with Form = Form.typed text s.Form } else typing (TextBuf.typed text) s)
-            | None -> { m with Setup = { m.Setup with Name = TextBuf.typed text m.Setup.Name } }
+            | Some _ when not m.Starting -> m |> onSheet (fun s -> if s.Page = SetUp then { s with Form = Form.typed text s.Form } else typing (TextBuf.typed text) s)
+            | _ -> { m with Setup = { m.Setup with Name = TextBuf.typed text m.Setup.Name } }

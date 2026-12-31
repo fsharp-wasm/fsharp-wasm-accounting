@@ -71,7 +71,13 @@ let private start (ui: Ui<Msg>) (window: Vec2) (m: State) : Scene =
                         shift 0.0f 360.0f less
                         shift 80.0f (360.0f + (th.ControlHeight - th.FontSize * 1.2f) * 0.5f) (text ui (th.FontSize + 2.0f) th.Text (string s.Year))
                         shift 136.0f 360.0f more
-                        shift 0.0f 428.0f create ]) ]
+                        shift 0.0f 428.0f create
+                        match m.Sheet with
+                        | Some sheet ->
+                            shift 0.0f (438.0f + th.ControlHeight)
+                                (Button.view ui "back" { Button.make ("Back to " + sheet.Forecast.Model.Name) (fun () -> ui.Send Back) with Variant = Button.Ghost; Width = ValueSome w })
+                        | None -> Empty
+                        if m.Notice <> "" then shift 0.0f -26.0f (text ui th.FontSize th.Danger (Ui.ellipsis ui th.FontSize w m.Notice)) ]) ]
 
 // ---- the table ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -390,6 +396,8 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
             Subtitle = s.Forecast.Model.Name
             Header = [ chip ]
             TabBar = true
+            Banner = (if m.Notice = "" then Empty else shift 16.0f 6.0f (text ui th.FontSize th.Danger (Ui.ellipsis ui th.FontSize (window.X - 32.0f) m.Notice)))
+            BannerHeight = (if m.Notice = "" then 0.0f else 30.0f)
             DrawerOpen = m.Drawer
             OnDrawer = fun o -> ui.Send(Drawer o) }
     let area = Shell.content frame window
@@ -404,14 +412,14 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
 let view (ui: Ui<Msg>) (window: Vec2) (m: State) : Scene =
     let body =
         match m.Sheet with
-        | Some s -> shell ui window m s
-        | None -> start ui window m
+        | Some s when not m.Starting -> shell ui window m s
+        | _ -> start ui window m
     Ui.rootText ui (fun k -> ui.Send(Key(k, (ui.State.Shift)))) (fun t -> ui.Send(Typed t)) body
 
 /// Whether what has the focus is typed into: a touch screen then shows its keyboard.
 let keyboard (focus: string option) (m: State) : int =
     match m.Sheet, focus with
-    | None, Some "company" -> 1
+    | _, Some "company" -> 1
     | Some { Page = SetUp }, Some id when id.StartsWith "setup/" -> 1
     | Some { Target = Some { Writing = Some(Cells.From _) } }, Some "cell-value" -> 2
     | Some { Target = Some { Writing = Some _ } }, Some "cell-value" -> 1

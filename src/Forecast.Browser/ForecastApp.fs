@@ -18,8 +18,13 @@ type Page() =
         let year, month, _ = Dates.civil (int (Browser.Timing.jsNow () / 86_400_000.0))
         App.create text (if month >= 10 then year + 1 else year) Gfx.now
     let mutable seen = -1
+    // the forecast is kept in the store that the address asks for (the browser's storage unless it says another)
+    let keep = Keep.document (Browser.Stores.ofLocation "forecast/") "forecast" app
 
     member _.State = app.Model
+    member _.Open() = keep.Open()
+    member _.Leave() = keep.Leave()
+    member _.Writes = keep.Writes
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
     member _.Finger(finger: bool) =
@@ -27,6 +32,7 @@ type Page() =
         host.Invalidate()
     member _.Keyboard = View.keyboard app.State.Focus app.Model
     member _.Frame(nowMs: float) =
+        keep.Frame nowMs
         if app.Version <> seen then
             seen <- app.Version
             host.Invalidate()
@@ -35,7 +41,17 @@ type Page() =
 let private page = Page()
 
 [<CompiledName("start")>]
-let start () : unit = Gfx.init "gfx"
+let start () : unit =
+    Gfx.init "gfx"
+    page.Open()
+
+/// The page is being left: what has not been saved is saved now.
+[<CompiledName("onLeave")>]
+let onLeave () : unit = page.Leave()
+
+/// How often the forecast was written to its store.
+[<CompiledName("writes")>]
+let writes () : int = page.Writes
 
 [<CompiledName("onResize")>]
 let onResize (w: float) (h: float) (ratio: float) : unit = page.Resize(float32 w, float32 h, float32 ratio)

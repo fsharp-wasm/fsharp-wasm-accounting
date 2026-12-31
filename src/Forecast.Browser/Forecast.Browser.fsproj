@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="../Forecast/Forecast.fsproj" />
     <PackageReference Include="FSharpWasmRuntime" />
+    <PackageReference Include="FSharpWasmRuntime.Store" />
     <PackageReference Include="FSharp.Graphics.Canvas" />
   </ItemGroup>
 </Project>

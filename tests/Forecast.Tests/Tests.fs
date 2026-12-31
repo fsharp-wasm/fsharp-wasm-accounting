@@ -168,4 +168,25 @@ let configuring =
                     app.Build(0.0f, size) |> ignore
     ]
 
-let suites = [ state; editing; configuring ]
+let keeping =
+    testList "Keeping the forecast" [
+        testCase "what is kept comes back: the model, the scenario and what stands on top" <| fun () ->
+            let m = opened "service" |> send [ Scenario 1 ] |> setUpRow "Rent" |> send [ Commit("pin", "Yes") ]
+            match Keep.decode (Keep.encode (sheet m)) with
+            | Ok(model, scenario, pinned) ->
+                let back = State.init 2027 |> send [ Restore(model, scenario, pinned) ]
+                Expect.equal (sheet back).Forecast.Model (sheet m).Forecast.Model "the model"
+                Expect.equal (sheet back).Forecast.Scenario 1 "the scenario"
+                Expect.equal (sheet back).Pinned (sheet m).Pinned "on top"
+            | Error why -> failwith why
+            Expect.isTrue (Result.isError (Keep.decode "{}")) "another document is refused"
+        testCase "the start page leaves the forecast there; a new one can be taken back" <| fun () ->
+            let m = made "products"
+            let started = send [ Restart ] m
+            Expect.isTrue started.Starting "the start page"
+            Expect.isFalse (send [ Back ] started).Starting "back to it"
+            let second = send [ PickTemplate "service"; Create ] started
+            Expect.equal (sheet (send [ Undo ] second)).Forecast.Model (sheet m).Forecast.Model "the one before"
+    ]
+
+let suites = [ state; editing; configuring; keeping ]

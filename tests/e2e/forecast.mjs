@@ -67,6 +67,14 @@ try {
   await tap(330, 473);
   await tap(308, 218, 'setup');                                          // the gear of the opened cell
   check('the gear of a cell sets up its row', (await ex('onPage')) === 2, String(await ex('onPage')));
+  // what is written is kept by the browser: after a reload the forecast is there again, in its scenario
+  await tap(48, bar);
+  await page.waitForTimeout(1200);
+  check('the forecast is written to the store', (await ex('writes')) > 0, String(await ex('writes')));
+  await page.reload();
+  await page.waitForFunction(() => window.__module?.exports?.made, null, { timeout: 60000 });
+  await page.waitForTimeout(1200);
+  check('and it is there again after a reload', (await ex('made')) === 1 && (await ex('scenario')) === 2, `${await ex('made')} ${await ex('scenario')}`);
   check('no error on the page', errors.length === 0, errors.join(' | '));
 } finally {
   await browser.close();
