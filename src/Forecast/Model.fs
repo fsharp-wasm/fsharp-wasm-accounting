@@ -16,6 +16,7 @@ type Depth =
 type Page =
     | Table
     | Values
+    | SetUp
     | Checks
 
 /// What the first page asks before a forecast is made.
@@ -46,7 +47,16 @@ type Sheet =
       Message: string
       /// The models before each change and the ones that were taken back: a model is a value, so a step is one
       Past: FSharp.Wasm.Forecast.Model list
-      Future: FSharp.Wasm.Forecast.Model list }
+      Future: FSharp.Wasm.Forecast.Model list
+      Section: Config.Section
+      /// The code of the row that is being set up
+      Subject: string option
+      Form: Form.State
+      /// The field that was not taken, and why ("" none; a button's refusal has no field)
+      Refused: string * string
+      /// The codes of the rows whose numbers stand on top of the table
+      Pinned: string list
+      SetupOffset: float32 }
 
 type State =
     { Setup: Setup
@@ -79,6 +89,14 @@ type Msg =
     | Cancel
     | Undo
     | Redo
+    | Configure of code: string
+    | SetSection of Config.Section
+    | FormState of Form.State
+    | Commit of field: string * value: string
+    | RowAction of Config.RowAction
+    | CopyScenario
+    | DeleteScenario
+    | SetupScrolled of float32
     | Key of name: string * shift: bool
     | Typed of string
 
@@ -141,7 +159,13 @@ module State =
           Target = None
           Message = ""
           Past = []
-          Future = [] }
+          Future = []
+          Section = Config.ThisRow
+          Subject = None
+          Form = Form.start
+          Refused = "", ""
+          Pinned = [ "Revenue"; "EBITDAMargin"; "NetIncome"; "Cash" ]
+          SetupOffset = 0.0f }
         |> checkedSheet
 
     let private toggle (key: string) (set: Set<string>) : Set<string> = if Set.contains key set then Set.remove key set else Set.add key set
@@ -152,8 +176,7 @@ module State =
     let private openCell (r: int) (c: int) (s: Sheet) : Sheet =
         let vr = rows s
         let vc = cols s
-        // a heading has no cells
-        if r >= vr.Length || c >= vc.Length || s.Forecast.Model.Rows.[vr.[r]].Kind = Kind.Header then { s with Target = None }
+        if r >= vr.Length || c >= vc.Length then { s with Target = None }
         else
             let f = s.Forecast
             let row, col = vr.[r], vc.[c]
@@ -174,6 +197,10 @@ module State =
     /// What is folded moves the lines under the selection: it is let go.
     let private unselected (s: Sheet) : Sheet = { s with Grid = { s.Grid with Selected = None; Anchor = None }; Target = None; Message = "" }
 
+    /// A changed forecast taken as a step: what was before can be had again.
+    let private taken (before: FSharp.Wasm.Forecast.Model) (next: Forecast) (s: Sheet) : Sheet =
+        checkedSheet { s with Forecast = next; Target = None; Message = ""; Refused = "", ""; Past = before :: List.truncate 99 s.Past; Future = [] }
+
     let private apply (s: Sheet) : Sheet =
         match s.Target with
         | Some({ Writing = Some w } as t) ->
@@ -181,10 +208,60 @@ module State =
             | Some(r, _) ->
                 let before = s.Forecast.Model
                 match Cells.write s.Forecast r w t.Buf.Text with
-                | Ok next -> checkedSheet { s with Forecast = next; Target = None; Message = ""; Past = before :: List.truncate 99 s.Past; Future = [] }
+                | Ok next -> taken before next s
                 | Error why -> { s with Message = why }
             | None -> s
         | _ -> s
+
+    /// The row that is being set up, by its index.
+    let subject (s: Sheet) : int option =
+        s.Subject |> Option.bind (fun code -> match s.Forecast.Codes.TryGetValue(code.ToLowerInvariant()) with | true, r -> Some r | _ -> None)
+
+    /// A changed model taken if it is sound, else the reason at the field that asked for it.
+    let private changed (field: string) (change: Result<FSharp.Wasm.Forecast.Model, string>) (s: Sheet) : Sheet =
+        let before = s.Forecast.Model
+        let scenario = s.Forecast.Scenario
+        match change with
+        | Ok next when obj.ReferenceEquals(next, before) -> { s with Refused = "", "" }
+        | Ok next ->
+            match Cells.sound next (min scenario (next.Scenarios.Length - 1)) with
+            | Ok f -> taken before f s
+            | Error why -> { s with Refused = field, why }
+        | Error why -> { s with Refused = field, why }
+
+    let private commit (field: string) (value: string) (s: Sheet) : Sheet =
+        let m = s.Forecast.Model
+        match s.Section, subject s with
+        | Config.ThisRow, Some r when field = "pin" ->
+            let code = m.Rows.[r].Code
+            { s with Pinned = (if value = "Yes" then List.append (List.filter ((<>) code) s.Pinned) [ code ] else List.filter ((<>) code) s.Pinned) }
+        | Config.ThisRow, Some r ->
+            let old = m.Rows.[r].Code
+            let next = changed field (Config.setRow m r (Forecast.number s.Forecast r (Layout.monthCol 1)) field value) s
+            // a new name in the formulas is the same row
+            if field = "code" && fst next.Refused = "" then
+                let code = value.Trim()
+                { next with Subject = Some code; Pinned = next.Pinned |> List.map (fun c -> if c = old then code else c) }
+            else next
+        | Config.Company, _ -> changed field (Config.setCompany m field value) s
+        | Config.Scenarios, _ -> changed field (Config.renameScenario m s.Forecast.Scenario value) s
+        | _ -> s
+
+    let private rowAction (action: Config.RowAction) (s: Sheet) : Sheet =
+        let m = s.Forecast.Model
+        match (match subject s with Some r -> Some r | None when action = Config.AddSection -> Some 0 | None -> None) with
+        | Some r ->
+            match Config.act m r action with
+            | Ok(next, code) ->
+                let moved = changed "" (Ok next) s
+                if fst moved.Refused = "" && snd moved.Refused = "" then { moved with Subject = Some code; Form = Form.start } else moved
+            | Error why -> { s with Refused = "", why }
+        | None -> s
+
+    /// The scenarios changed and one of them looked at.
+    let private scenarios (next: FSharp.Wasm.Forecast.Model) (look: int) (s: Sheet) : Sheet =
+        let moved = changed "" (Ok next) s
+        checkedSheet { moved with Forecast = Forecast.useScenario moved.Forecast look; Form = Form.start }
 
     /// Back and forth between the models: a book is made of the one that is taken.
     let private step (back: bool) (s: Sheet) : Sheet =
@@ -192,7 +269,7 @@ module State =
         | [] -> s
         | model :: rest ->
             let now = s.Forecast.Model
-            let moved = { s with Forecast = Forecast.create model s.Forecast.Scenario; Target = None; Message = "" }
+            let moved = { s with Forecast = Forecast.create model (min s.Forecast.Scenario (model.Scenarios.Length - 1)); Target = None; Message = ""; Refused = "", ""; Form = Form.start }
             checkedSheet (if back then { moved with Past = rest; Future = now :: s.Future } else { moved with Future = rest; Past = now :: s.Past })
 
     let private typing (change: TextBuf -> TextBuf) (s: Sheet) : Sheet =
@@ -200,7 +277,19 @@ module State =
 
     /// The keys that the table and the widgets leave: Escape closes what is open, Enter takes what is written, the rest write it.
     let private onKey (name: string) (shift: bool) (s: Sheet) : Sheet =
+        let fields () =
+            let m = s.Forecast.Model
+            match s.Section, subject s with
+            | Config.ThisRow, Some r -> Config.rowFields m r (List.contains m.Rows.[r].Code s.Pinned)
+            | Config.ThisRow, None -> []
+            | Config.Company, _ -> Config.companyFields m
+            | Config.Scenarios, _ -> Config.scenarioFields m s.Forecast.Scenario
         match name, s.Target with
+        | _ when s.Page = SetUp ->
+            match Form.key (fields ()) shift name s.Form with
+            | Form.Stay form -> { s with Form = form }
+            | Form.Commit(field, value, form) -> commit field value { s with Form = form }
+            | Form.Ignored -> s
         | "Escape", _ when s.ScenarioOpen -> { s with ScenarioOpen = false }
         | "Escape", _ -> { s with Target = None; Message = "" }
         | "Enter", _ -> apply s
@@ -220,7 +309,7 @@ module State =
         | SetYear y -> { m with Setup = { m.Setup with Year = max 1990 (min 2100 y) } }
         | Create -> { m with Sheet = Some(sheet compact m m.Setup) }
         | Restart -> { m with Sheet = None; Drawer = false }
-        | Show page -> { onSheet (fun s -> { s with Page = page; ScenarioOpen = false }) m with Drawer = false }
+        | Show page -> { onSheet (fun s -> { s with Page = page; ScenarioOpen = false; Form = Form.start; Refused = "", "" }) m with Drawer = false }
         | Drawer isOpen -> { m with Drawer = isOpen }
         | ToggleRow i ->
             m |> onSheet (fun s ->
@@ -248,6 +337,15 @@ module State =
         | EditCaret(i, extend) -> m |> onSheet (typing (TextBuf.moveTo i extend))
         | Apply -> m |> onSheet apply
         | Cancel -> m |> onSheet (fun s -> { s with Target = None; Message = "" })
+        | Configure code -> m |> onSheet (fun s -> { s with Page = SetUp; Section = Config.ThisRow; Subject = Some code; Form = Form.start; Target = None; Refused = "", ""; SetupOffset = 0.0f })
+        | SetSection section -> m |> onSheet (fun s -> { s with Section = section; Form = Form.start; Refused = "", ""; SetupOffset = 0.0f })
+        | SetupScrolled offset -> m |> onSheet (fun s -> { s with SetupOffset = offset })
+        | FormState form -> m |> onSheet (fun s -> { s with Form = form })
+        | Commit(field, value) -> m |> onSheet (commit field value)
+        | RowAction action -> m |> onSheet (rowAction action)
+        | CopyScenario ->
+            m |> onSheet (fun s -> scenarios (Config.copyScenario s.Forecast.Model s.Forecast.Scenario) s.Forecast.Model.Scenarios.Length s)
+        | DeleteScenario -> m |> onSheet (fun s -> scenarios (Config.removeScenario s.Forecast.Model s.Forecast.Scenario) 0 s)
         | Undo -> m |> onSheet (step true)
         | Redo -> m |> onSheet (step false)
         | ToggleScenarios -> m |> onSheet (fun s -> { s with ScenarioOpen = not s.ScenarioOpen })
@@ -264,5 +362,5 @@ module State =
                 | None -> m
         | Typed text ->
             match m.Sheet with
-            | Some _ -> m |> onSheet (typing (TextBuf.typed text))
+            | Some _ -> m |> onSheet (fun s -> if s.Page = SetUp then { s with Form = Form.typed text s.Form } else typing (TextBuf.typed text) s)
             | None -> { m with Setup = { m.Setup with Name = TextBuf.typed text m.Setup.Name } }

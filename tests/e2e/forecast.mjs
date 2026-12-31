@@ -44,8 +44,8 @@ try {
   const bar = canvas.height - 29;                                        // the bar of tabs under the thumb
   await tap(145, bar, 'values');
   check('the key values are a tab', (await ex('onPage')) === 1, String(await ex('onPage')));
-  await tap(243, bar, 'checks');
-  check('and so are the checks', (await ex('onPage')) === 2, String(await ex('onPage')));
+  await tap(340, bar, 'checks');
+  check('and so are the checks', (await ex('onPage')) === 3, String(await ex('onPage')));
 
   // writing: open the drivers, open a number, type over it, and take it back
   await tap(48, bar);
@@ -63,6 +63,10 @@ try {
   check('what is typed is taken, as one step', (await ex('steps')) === 1 && (await ex('writing')) === 0, `${await ex('steps')}`);
   await tap(208, 84, 'undone');                                          // the undo button
   check('and undo takes it back', (await ex('steps')) === 0, `${await ex('steps')}`);
+
+  await tap(330, 473);
+  await tap(308, 218, 'setup');                                          // the gear of the opened cell
+  check('the gear of a cell sets up its row', (await ex('onPage')) === 2, String(await ex('onPage')));
   check('no error on the page', errors.length === 0, errors.join(' | '));
 } finally {
   await browser.close();
