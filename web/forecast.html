@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Forecast — fsharp-wasm-accounting</title>
+  <script src="../node_modules/@fsharp-wasm/runtime/runtime/frame.js" data-here="Forecast"></script>
+  <style>
+    /* the frame's header first, the canvas takes what is left: the page never scrolls */
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #f8fafc; font-family: system-ui, sans-serif; }
+    body { display: flex; flex-direction: column; height: 100dvh; }
+    #gfx { display: block; flex: 1; min-height: 0; width: 100%; outline: none; touch-action: none; }
+    #status-banner { position: fixed; inset: 72px 16px auto; }
+  </style>
+</head>
+<body>
+  <div id="status-banner"><p id="status">Loading…</p></div>
+  <canvas id="gfx" tabindex="0" aria-label="Forecast"></canvas>
+  <script type="module">
+    import { boot } from "../node_modules/@fsharp-wasm/runtime/runtime/boot.js";
+    import { mount } from "../node_modules/@fsharp-wasm/runtime/runtime/gfx.js";
+
+    const instance = await boot({ wasm: new URL("../dist/ForecastApp.wasm", import.meta.url), entry: "start" });
+    if (instance) {
+      window.__module = instance;                                   // the page's tests read the counts the module exports
+      mount(instance, "gfx");
+      document.getElementById("status-banner").hidden = true;
+    }
+  </script>
+</body>
+</html>

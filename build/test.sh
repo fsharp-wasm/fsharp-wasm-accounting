@@ -23,3 +23,4 @@ suite() {
   fi
 }
 suite tests/Accounting.Tests -
+suite tests/Forecast.Tests -

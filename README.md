@@ -16,6 +16,19 @@ Actual, Budget and the variance between them, and opens **the lines behind any c
 
 ![The journal lines behind a cell, in a tab](docs/images/accounting-grid-lines.png)
 
+## The forecast
+
+A second application beside the grid (2026-12-31): the **financial forecast of a company**, `web/forecast.html`. Pick a kind of company (products and stock, or services), its
+name and first year, and its income statement, balance sheet, cash flow and key values stand as one table: rows are a tree, three years of months fold into quarters and years,
+scenarios are one tap, and the page says in which month the cash runs out. Made for a phone first. The model, the formulas and the templates are `FSharp.Wasm.Forecast` of
+[core](https://github.com/fsharp-wasm/fsharp-wasm-core); the app is `src/Forecast` (a TEA program on `FSharp.Gui`) and `src/Forecast.Browser` (the module).
+
+```bash
+bash build/build.sh forecast && bash build/serve.sh
+```
+
+`FSharp.Wasm.Forecast` is not in a release yet: until it is, build against the latest layers (`eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"`).
+
 ## The charts
 
 The **Charts** tab draws the same ledger (2026-12-25), in **Actual** or in **Budget** as chosen above the table (a variance is no quantity to draw; Actual is shown), for both years or one:

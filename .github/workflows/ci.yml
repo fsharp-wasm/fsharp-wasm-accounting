@@ -75,7 +75,7 @@ jobs:
           sudo install -m755 "$RUNNER_TEMP/wasm-tools-${WASM_TOOLS}-x86_64-linux/wasm-tools" /usr/local/bin/wasm-tools
           wasm-tools --version
 
-      - name: Build AccountingGrid.wasm and AccountingWorkbench.wasm
+      - name: Build AccountingGrid.wasm, AccountingWorkbench.wasm and ForecastApp.wasm
         env:
           FSHARP_WASM_DIR: ${{ github.workspace }}/compiler
         run: bash build/build.sh
@@ -89,6 +89,8 @@ jobs:
         run: bash "$RUNNER_TEMP/fw/fsharp-wasm-core/tools/fw/latest.sh" link
       - name: The grid in Chromium
         run: node tests/e2e/grid.mjs
+      - name: The forecast on a phone in Chromium
+        run: node tests/e2e/forecast.mjs
       - name: The workbench in Chromium
         run: node tests/e2e/workbench.mjs
       - name: The saved plan in Chromium

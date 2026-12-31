@@ -1,0 +1,54 @@
+// End-to-end: the forecast, compiled from F# to WasmGC (dist/ForecastApp.wasm), on a phone in a real Chromium.  It draws everything on one canvas, so it is tapped at canvas
+// coordinates (a finger's targets are large), and what it holds is read from what the module exports.
+//   bash build/build.sh forecast && node tests/e2e/forecast.mjs          CHROMIUM=<path> to use another browser, FORECAST_SHOTS=<dir> for screenshots
+import { fileURLToPath } from 'node:url';
+import { chromium, devices } from 'playwright';
+import { serve, checker } from '@fsharp-wasm/runtime/testing';
+
+const { server, base } = await serve(fileURLToPath(new URL('../..', import.meta.url)));
+const { check, failures } = checker();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+const page = await (await browser.newContext({ ...devices['iPhone 13'] })).newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+const shots = process.env.FORECAST_SHOTS ?? '';
+
+try {
+  await page.goto(`${base}/web/forecast.html`);
+  await page.waitForFunction(() => window.__module?.exports?.made, null, { timeout: 60000 });
+  await page.waitForTimeout(600);
+  const ex = (name) => page.evaluate((n) => Number(window.__module.exports[n]()), name);
+  const canvas = await page.locator('#gfx').boundingBox();
+  const tap = async (x, y, name) => {
+    await page.touchscreen.tap(canvas.x + x, canvas.y + y);
+    await page.waitForTimeout(400);
+    if (shots && name) await page.screenshot({ path: `${shots}/forecast-${name}.png` });
+  };
+  const height = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  check('the page fits the screen and does not scroll', height <= 0, String(height));
+  if (shots) await page.screenshot({ path: `${shots}/forecast-start.png` });
+
+  await tap(195, 492, 'table');
+  check('a forecast is made', (await ex('made')) === 1);
+  check('it starts with the three years', (await ex('colsShown')) === 3, String(await ex('colsShown')));
+  check('and its balance sheet balances', (await ex('problems')) === 0, String(await ex('problems')));
+
+  await tap(144, 140, 'quarters');
+  check('Quarters opens every year', (await ex('colsShown')) === 15, String(await ex('colsShown')));
+
+  await tap(117, 84, 'scenarios');
+  await tap(117, 221, 'slow');
+  check('another scenario is chosen from the list', (await ex('scenario')) === 2, String(await ex('scenario')));
+  check('and its cash runs out', (await ex('runsOut')) === 1);
+
+  const bar = canvas.height - 29;                                        // the bar of tabs under the thumb
+  await tap(145, bar, 'values');
+  check('the key values are a tab', (await ex('onPage')) === 1, String(await ex('onPage')));
+  await tap(243, bar, 'checks');
+  check('and so are the checks', (await ex('onPage')) === 2, String(await ex('onPage')));
+  check('no error on the page', errors.length === 0, errors.join(' | '));
+} finally {
+  await browser.close();
+  server.close();
+}
+process.exit(failures() ? 1 : 0);
