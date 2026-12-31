@@ -18,6 +18,9 @@ let encode (s: Sheet) : string =
     Json.stringify (
         JObj [ yield! looked s.Forecast.Model s.Forecast.Scenario
                yield "pinned", JArr [ for code in s.Pinned -> JStr code ]
+               match s.Period with
+               | Some year -> yield "period", JNum(float year)
+               | None -> ()
                match approved s with
                | Some(model, scenario) -> yield "budget", JObj(looked model scenario)
                | None -> () ])
@@ -35,14 +38,15 @@ let decode (text: string) : Result<Kept, string> =
         looked j
         |> Result.bind (fun (model, scenario) ->
             let pinned = match Json.field "pinned" j with Some(JArr codes) -> codes |> List.choose (function JStr c -> Some c | _ -> None) | _ -> []
-            let kept = { Model = model; Scenario = scenario; Pinned = pinned; Budget = None }
+            let period = match Json.field "period" j with Some(JNum n) when n >= 0.0 -> Some(int n) | _ -> None
+            let kept = { Model = model; Scenario = scenario; Pinned = pinned; Period = period; Budget = None }
             match Json.field "budget" j with
             | None -> Ok kept
             | Some b -> looked b |> Result.map (fun approved -> { kept with Budget = Some approved })))
 
 /// The document of the page, saved when the model, the scenario, the pinned rows or the budget are others.
 let document (store: Store) (key: string) (app: Host<State, Msg>) : Document =
-    let mutable last : (FSharp.Wasm.Forecast.Model * int * string list * Forecast option) option = None
+    let mutable last : (FSharp.Wasm.Forecast.Model * int * string list * int option * Forecast option) option = None
     let mutable changes = 0
     Document(store, key, "forecast", quietMs, longestMs,
              (fun () ->
@@ -50,12 +54,12 @@ let document (store: Store) (key: string) (app: Host<State, Msg>) : Document =
                  | Some s ->
                      let same =
                          match last with
-                         | Some(model, scenario, pinned, budget) ->
-                             obj.ReferenceEquals(model, s.Forecast.Model) && scenario = s.Forecast.Scenario && pinned = s.Pinned
+                         | Some(model, scenario, pinned, period, budget) ->
+                             obj.ReferenceEquals(model, s.Forecast.Model) && scenario = s.Forecast.Scenario && pinned = s.Pinned && period = s.Period
                              && (match budget, s.Budget with Some a, Some b -> obj.ReferenceEquals(a, b) | None, None -> true | _ -> false)
                          | None -> false
                      if not same then
-                         last <- Some(s.Forecast.Model, s.Forecast.Scenario, s.Pinned, s.Budget)
+                         last <- Some(s.Forecast.Model, s.Forecast.Scenario, s.Pinned, s.Period, s.Budget)
                          changes <- changes + 1
                  | None -> ()
                  changes),

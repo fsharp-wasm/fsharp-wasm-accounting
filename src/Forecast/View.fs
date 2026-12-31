@@ -134,11 +134,12 @@ let private grid (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
           OnToggleCol = fun i -> ui.Send(ToggleCol i)
           OnOpen = fun r c -> ui.Send(OpenCell(r, c)) }
 
-/// The year the selected column is in, else the first.
+/// The year the key values stand for: the one chosen in the settings, else the one of the selected column, else the first.
 let private yearOf (s: Sheet) : int =
     let cols = State.cols s
-    match s.Grid.Selected with
-    | Some(_, c) when c < cols.Length ->
+    match s.Period, s.Grid.Selected with
+    | Some y, _ -> min y (s.Forecast.Layout.Years - 1)
+    | None, Some(_, c) when c < cols.Length ->
         let col = s.Forecast.Layout.Cols.[cols.[c]]
         if col.First = 0 then 0 else (col.First - 1) / 12
     | _ -> 0
@@ -311,17 +312,22 @@ let private checks (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
     let shown = min s.Problems.Length (max 0 (int ((h - 120.0f) / 28.0f)))
     let cash, cashColor =
         match s.Shortfall with
-        | Some month -> "Cash runs out in " + month + ".", th.Danger
+        | Some short -> "Cash runs out in " + short.First + ".", th.Danger
         | None -> "Cash stays above zero.", th.Success
     Group [ ground th.Background w h
             line pad cashColor cash
+            // what it takes: the money that is missing at the worst
+            match s.Shortfall with
+            | Some short -> line (pad + 28.0f) th.Text (Forecast.format Display.Money short.Need + " of funding is needed; lowest in " + short.Lowest + ".")
+            | None -> ()
+            let below = if s.Shortfall.IsSome then pad + 56.0f else pad + 28.0f
             if s.Problems.Length = 0 then
-                line (pad + 28.0f) th.Success "The balance sheet balances in every column."
-                line (pad + 56.0f) th.TextMuted "No cell has an error."
+                line below th.Success "The balance sheet balances in every column."
+                line (below + 28.0f) th.TextMuted "No cell has an error."
             else
-                line (pad + 28.0f) th.Danger (string s.Problems.Length + " cells to look at")
+                line below th.Danger (string s.Problems.Length + " cells to look at")
                 for i in 0 .. shown - 1 do
-                    line (pad + 64.0f + float32 i * 28.0f) th.Text s.Problems.[i].Text ]
+                    line (below + 36.0f + float32 i * 28.0f) th.Text s.Problems.[i].Text ]
 
 // ---- set up ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -339,7 +345,6 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
     let inner = min 560.0f (w - 2.0f * pad)
     // the content of the page leaves room for the bar of its scroll view
     let width = inner - 12.0f
-    let m = s.Forecast.Model
     let sections, _ =
         segmented ui "section" [ "Row", Config.ThisRow; "Company", Config.Company; "Scenarios", Config.Scenarios ] (fun v -> v = s.Section) (fun v -> ui.Send(SetSection v))
     let refusedAt, why = s.Refused
@@ -366,8 +371,8 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
         Group(List.rev placed)
     let content : Scene =
         match s.Section, State.subject s with
-        | Config.ThisRow, Some r ->
-            stack [ form (Config.rowFields m r (List.contains m.Rows.[r].Code s.Pinned))
+        | Config.ThisRow, Some _ ->
+            stack [ form (State.fields s)
                     Toolbar.view ui "row-tools" "Place in the outline" (rowTools ui)
                     button "row-add" "Add a row below" Button.Secondary (RowAction Config.AddRow)
                     button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
@@ -375,13 +380,13 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
             stack [ line th.TextMuted "Tap a cell in the table, then the gear."
                     button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
         | Config.Company, _ ->
-            stack [ form (Config.companyFields m)
+            stack [ form (State.fields s)
                     button "approve" (if s.Budget.IsSome then "Approve again as the budget" else "Approve as the budget") Button.Primary ApproveBudget
                     if s.Budget.IsSome then button "drop-budget" "Remove the budget" Button.Ghost DropBudget
                     button "download" "Download as a spreadsheet (CSV)" Button.Secondary Download
                     button "restart" "Start a new forecast" Button.Ghost Restart ]
         | Config.Scenarios, _ ->
-            stack [ form (Config.scenarioFields m s.Forecast.Scenario)
+            stack [ form (State.fields s)
                     button "scenario-copy" "Copy as a new scenario" Button.Secondary CopyScenario
                     if s.Forecast.Scenario > 0 then button "scenario-delete" "Delete this scenario" Button.Danger DeleteScenario ]
     let bodyY = pad + th.ControlHeight + 12.0f
@@ -416,7 +421,7 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
     let chip : Shell.Chip =
         match s.Shortfall with
         | _ when count > 0 -> { Text = string count + " problems"; Tone = Shell.Alert }
-        | Some month -> { Text = (if Shell.isCompact window then "Cash out " else "Cash runs out ") + month; Tone = Shell.Warn }
+        | Some short -> { Text = (if Shell.isCompact window then "Cash out " else "Cash runs out ") + short.First; Tone = Shell.Warn }
         | None -> { Text = (if Shell.isCompact window then "Balances" else "Balance sheet balances"); Tone = Shell.Good }
     let select (id: string) =
         ui.Send(

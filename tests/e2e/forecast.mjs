@@ -69,11 +69,16 @@ try {
   await tap(308, 218, 'setup');                                          // the gear of the opened cell
   check('the gear of a cell sets up its row', (await ex('onPage')) === 2, String(await ex('onPage')));
   await tap(140, 84, 'company');                                         // Set up > Company
-  await tap(195, 473, 'approved');
+  // the buttons stand at the end of the page: scrolled there, they are where they are whatever the form above holds
+  const toEnd = async () => {
+    await page.mouse.move(canvas.x + 195, canvas.y + 300);
+    await page.mouse.wheel(0, 2000);
+    await page.waitForTimeout(500);
+  };
+  await toEnd();
+  await tap(195, 393, 'approved');
   check('the forecast is approved as the budget', (await ex('budget')) === 1);
-  await page.mouse.move(canvas.x + 195, canvas.y + 300);
-  await page.mouse.wheel(0, 2000);                                        // the rest of the page is below
-  await page.waitForTimeout(500);
+  await toEnd();                                                          // "Remove the budget" made the page longer
   if (shots) await page.screenshot({ path: `${shots}/forecast-company-end.png` });
   const [download] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }).catch(() => null), tap(195, 450)]);
   const csv = download ? readFileSync(await download.path(), 'utf8') : '';

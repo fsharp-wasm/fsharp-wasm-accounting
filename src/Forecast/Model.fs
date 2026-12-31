@@ -29,6 +29,12 @@ type Target =
       Writing: Cells.Writing option
       Buf: TextBuf }
 
+/// The cash below zero: the first month it is, how much is missing at the worst and in which month that is.
+type Shortfall =
+    { First: string
+      Need: float
+      Lowest: string }
+
 /// What a step back returns to.
 type Step =
     { Model: FSharp.Wasm.Forecast.Model
@@ -39,6 +45,7 @@ type Kept =
     { Model: FSharp.Wasm.Forecast.Model
       Scenario: int
       Pinned: string list
+      Period: int option
       /// The approved budget: the model and the scenario it was approved in
       Budget: (FSharp.Wasm.Forecast.Model * int) option }
 
@@ -54,7 +61,9 @@ type Sheet =
       /// Found when the book changes, not on every frame
       Problems: Problem[]
       /// The first month that ends with less than no cash, as its column says it
-      Shortfall: string option
+      Shortfall: Shortfall option
+      /// The year the key values stand for; None follows the chosen cell
+      Period: int option
       Target: Target option
       /// Why what was typed was not taken
       Message: string
@@ -173,10 +182,13 @@ module State =
         let shortfall =
             match f.Codes.TryGetValue "cash" with
             | true, row ->
-                seq { 1 .. f.Layout.Months }
-                |> Seq.map Layout.monthCol
-                |> Seq.tryFind (fun col -> Forecast.number f row col < -0.5)
-                |> Option.map (fun col -> f.Layout.Cols.[col].Label)
+                let cash = [| for m in 1 .. f.Layout.Months -> m, Forecast.number f row (Layout.monthCol m) |]
+                let label (month: int) = f.Layout.Cols.[Layout.monthCol month].Label
+                cash
+                |> Array.tryFind (fun (_, x) -> x < -0.5)
+                |> Option.map (fun (first, _) ->
+                    let lowest, x = cash |> Array.minBy snd
+                    { First = label first; Need = -x; Lowest = label lowest })
             | _ -> None
         { s with Problems = Forecast.problems f; Shortfall = shortfall; Cash = Charts.cashByScenario f.Model }
 
@@ -193,6 +205,7 @@ module State =
           ScenarioOpen = false
           Problems = [||]
           Shortfall = None
+          Period = None
           Target = None
           Message = ""
           Past = []
@@ -267,6 +280,15 @@ module State =
     let subject (s: Sheet) : int option =
         s.Subject |> Option.bind (fun code -> match s.Forecast.Codes.TryGetValue(code.ToLowerInvariant()) with | true, r -> Some r | _ -> None)
 
+    /// What the form of the set-up page holds.
+    let fields (s: Sheet) : Form.Field list =
+        let m = s.Forecast.Model
+        match s.Section, subject s with
+        | Config.ThisRow, Some r -> Config.rowFields m r (List.contains m.Rows.[r].Code s.Pinned)
+        | Config.ThisRow, None -> []
+        | Config.Company, _ -> List.append (Config.companyFields m) [ Config.periodField s.Forecast.Layout s.Period ]
+        | Config.Scenarios, _ -> Config.scenarioFields m s.Forecast.Scenario
+
     /// A changed model taken if it is sound, else the reason at the field that asked for it.
     let private changed (field: string) (change: Result<FSharp.Wasm.Forecast.Model, string>) (s: Sheet) : Sheet =
         let before = s.Forecast.Model
@@ -293,6 +315,8 @@ module State =
                 let code = value.Trim()
                 { next with Subject = Some code; Pinned = next.Pinned |> List.map (fun c -> if c = old then code else c) }
             else next
+        // what the key values stand for is how the sheet is looked at, not a part of the model
+        | Config.Company, _ when field = "period" -> { s with Period = Config.periodOf s.Forecast.Layout value }
         | Config.Company, _ -> changed field (Config.setCompany m field value) s
         | Config.Scenarios, _ -> changed field (Config.renameScenario m s.Forecast.Scenario value) s
         | _ -> s
@@ -338,16 +362,9 @@ module State =
 
     /// The keys that the table and the widgets leave: Escape closes what is open, Enter takes what is written, the rest write it.
     let private onKey (name: string) (shift: bool) (s: Sheet) : Sheet =
-        let fields () =
-            let m = s.Forecast.Model
-            match s.Section, subject s with
-            | Config.ThisRow, Some r -> Config.rowFields m r (List.contains m.Rows.[r].Code s.Pinned)
-            | Config.ThisRow, None -> []
-            | Config.Company, _ -> Config.companyFields m
-            | Config.Scenarios, _ -> Config.scenarioFields m s.Forecast.Scenario
         match name, s.Target with
         | _ when s.Page = SetUp ->
-            match Form.key (fields ()) shift name s.Form with
+            match Form.key (fields s) shift name s.Form with
             | Form.Stay form -> { s with Form = form }
             | Form.Commit(field, value, form) -> commit field value { s with Form = form }
             | Form.Ignored -> s
@@ -376,7 +393,7 @@ module State =
         | Restore kept ->
             let restored = sheetOf compact kept.Model kept.Scenario
             let approved = kept.Budget |> Option.map (fun (model, scenario) -> Forecast.create model scenario)
-            { m with Sheet = Some { restored with Pinned = kept.Pinned; Budget = approved }; Starting = false; Notice = "" }
+            { m with Sheet = Some { restored with Pinned = kept.Pinned; Period = kept.Period; Budget = approved }; Starting = false; Notice = "" }
         | ApproveBudget -> m |> onSheet (fun s -> budget (Some(Forecast.create s.Forecast.Model s.Forecast.Scenario)) s)
         | DropBudget -> m |> onSheet (budget None)
         | ToggleVariance -> m |> onSheet (fun s -> { s with Variance = not s.Variance && s.Budget.IsSome })

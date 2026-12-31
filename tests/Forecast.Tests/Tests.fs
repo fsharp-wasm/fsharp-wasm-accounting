@@ -91,7 +91,9 @@ let state =
         testCase "another scenario has other numbers, and finds its own cash shortfall" <| fun () ->
             let m = send [ Scenario 2 ] (made "products")
             Expect.equal (sheet m).Forecast.Scenario 2 "slow customers"
-            Expect.isTrue (sheet m).Shortfall.IsSome "its cash runs out"
+            let short = (sheet m).Shortfall.Value
+            Expect.equal short.First "Jun 2027" "its cash runs out"
+            Expect.isTrue (short.Need > 0.0) "and says how much is missing"
         testCase "the charts read the quarters of the rows they name, one line of cash for every scenario" <| fun () ->
             let s = sheet (made "products")
             let chart (choice: Charts.Choice) = Charts.spec s.Forecast s.Budget s.Cash choice
@@ -217,6 +219,11 @@ let keeping =
             | Error why -> failwith why
             Expect.isTrue (sheet (send [ DropBudget ] moved)).Budget.IsNone "removed"
             Expect.isTrue (sheet (send [ DropBudget; Undo ] moved)).Budget.IsSome "and that can be taken back"
+        testCase "the year of the key values is chosen in the settings, and kept" <| fun () ->
+            let m = made "products" |> send [ Show SetUp; SetSection Config.Company; Commit("period", "2029") ]
+            Expect.equal (sheet m).Period (Some 2) "the third year"
+            Expect.equal (Keep.decode (Keep.encode (sheet m)) |> Result.map (fun k -> k.Period)) (Ok(Some 2)) "kept"
+            Expect.isTrue (sheet (send [ Commit("period", "The chosen cell's year") ] m)).Period.IsNone "follows the cell again"
         testCase "the start page leaves the forecast there; a new one can be taken back" <| fun () ->
             let m = made "products"
             let started = send [ Restart ] m

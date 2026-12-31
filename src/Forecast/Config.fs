@@ -49,6 +49,18 @@ let companyFields (m: Model) : Form.Field list =
       Form.field "month" "First month" (Form.Choice monthChoices) Calendar.monthNames.[m.StartMonth - 1]
       Form.field "years" "Years" (Form.Choice yearChoices) (string ((m.Months + 11) / 12)) ]
 
+let private follow = "The chosen cell's year"
+
+let private years (l: Layout) : string list = [ for y in 0 .. l.Years - 1 -> l.Cols.[Layout.yearCol l y].Label ]
+
+/// Which year the key values stand for.
+let periodField (l: Layout) (period: int option) : Form.Field =
+    let labels = years l
+    let now = match period with Some y when y < labels.Length -> labels.[y] | _ -> follow
+    Form.field "period" "Key values for" (Form.Choice(follow :: labels)) now
+
+let periodOf (l: Layout) (value: string) : int option = years l |> List.tryFindIndex ((=) value)
+
 let scenarioFields (m: Model) (scenario: int) : Form.Field list =
     [ Form.field "scenario" "Name of this scenario" Form.Line m.Scenarios.[scenario].Name ]
 
