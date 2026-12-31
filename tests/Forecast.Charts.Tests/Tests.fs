@@ -1,8 +1,6 @@
 module ForecastApp.Plots.Tests.Tests
 
 open FSharp.Math
-open FSharp.Graphics.Core
-open FSharp.Graphics.Charts
 open FSharp.Graphics.Plot
 open FSharp.Wasm.Forecast
 open Wasmecto
@@ -10,14 +8,6 @@ open ForecastApp.Plots
 
 let private book () = Forecast.create (Templates.products "Shop" 2027 36) 0
 let private near (a: float) (b: float) = abs (a - b) < 0.5
-let private colors = Theme.light (FontId 1UL)
-
-/// A board whose charts have all been shown, and the clock run until they rest.
-let private rested (f: Forecast) : Board =
-    let board = Board(f, Color.rgb 200uy 30uy 30uy)
-    for kind in [ RevenueAndEbitda; Cash; NetIncomeBridge; Scenarios ] do board.Scene(kind, colors, 360.0f, 240.0f) |> ignore
-    for i in 0 .. 9 do board.Advance(float32 i * 1000.0f) |> ignore
-    board
 
 let figures =
     testList "Forecast charts" [
@@ -49,40 +39,23 @@ let figures =
             Expect.equal (Numbers.performance (Forecast.create renamed 0)).Ebitda.Length 0 "no series"
         testCase "the ticks of the months are years where they begin, and months between" <| fun () ->
             Expect.equal [ for x in [ 2027.0; 2027.5; Numbers.inYears (2028, 12); 2027.2 ] -> Figures.monthTick 0.5 x ] [ "2027"; "Jul 2027"; "Dec 2028"; "" ] "names"
+        testCase "the scenarios are compared over the same months" <| fun () ->
+            let f = book ()
+            let b = Numbers.compared f.Model
+            Expect.equal (b.Lines |> Array.map fst |> List.ofArray) [ "Base"; "Strong demand"; "Slow customers" ] "one line each"
+            Expect.isTrue (b.Lines |> Array.forall (fun (_, v) -> v.Length = b.At.Length)) "one value a month"
+            Expect.equal (List.ofArray (snd b.Lines.[0])) (List.ofArray (snd (Numbers.balances [| "x", f |]).Lines.[0])) "the first is the book's own"
+        testCase "every figure lays out its spec, with the series it names" <| fun () ->
+            let f = book ()
+            let series (s: Spec) = s.Series.Length
+            Expect.equal
+                [ series (Figures.performance (Numbers.performance f))
+                  series (Figures.cash Color.Black (Numbers.balances [| "x", f |]))
+                  series (Figures.scenarios (Numbers.compared f.Model))
+                  series (Figures.bridge (Numbers.bridge f 0)) ]
+                [ 2; 1; 3; 1 ] "series"
         testCase "money on an axis is short" <| fun () ->
             Expect.equal [ for v in [ 0.0; 950.0; 12500.0; -40000.0; 3000000.0; 999999.0 ] -> Figures.money 1.0 v ] [ "0"; "950"; "12.5k"; "-40k"; "3M"; "1M" ] "units"
     ]
 
-let live =
-    testList "Forecast charts, live" [
-        testCase "a board at rest draws nothing, and another scenario moves it" <| fun () ->
-            let f = book ()
-            let board = rested f
-            Expect.isFalse (board.Advance 20000.0f) "at rest"
-            board.Follow(Forecast.useScenario f 1)
-            Expect.isTrue (board.Advance 20016.0f) "the marks move"
-        testCase "a forecast that did not change moves nothing" <| fun () ->
-            let f = book ()
-            let board = rested f
-            board.Follow f
-            Expect.isFalse (board.Advance 20000.0f) "the numbers are the same"
-        testCase "a driver changed by a person reaches the charts" <| fun () ->
-            let f = book ()
-            let board = rested f
-            board.Follow(Forecast.setDriver f f.Codes.["price"] 1 40.0)
-            Expect.isTrue (board.Advance 20000.0f) "the marks move"
-        testCase "another year of the bridge is another chart" <| fun () ->
-            let board = rested (book ())
-            board.Year <- 2
-            Expect.isTrue (board.Advance 20000.0f) "the bars move"
-            board.Year <- 9
-            Expect.equal board.Year 2 "the last year there is"
-        testCase "every chart draws on a phone and on a desk" <| fun () ->
-            let board = rested (book ())
-            for w, h in [ 320.0f, 220.0f; 900.0f, 420.0f ] do
-                for kind in [ RevenueAndEbitda; Cash; NetIncomeBridge; Scenarios ] do
-                    let scene = board.Scene(kind, colors, w, h)
-                    Expect.isFalse (match scene with FSharp.Graphics.Scene.Scene.Empty -> true | _ -> false) "a scene"
-    ]
-
-let suites = [ figures; live ]
+let suites = [ figures ]

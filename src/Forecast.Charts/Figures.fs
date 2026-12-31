@@ -44,6 +44,9 @@ module Numbers =
               At = Array.init first.Layout.Months (fun i -> inYears (Calendar.at m.StartYear m.StartMonth (i + 1)))
               Lines = books |> Array.map (fun (name, f) -> name, read f "Cash" (months f)) }
 
+    /// The cash of every scenario of a model, each from a book of its own.
+    let compared (m: Model) : Balances = balances (m.Scenarios |> Array.mapi (fun i s -> s.Name, Forecast.create m i))
+
     /// The bridge from revenue to net income in a year (0 is the first).
     let bridge (f: Forecast) (year: int) : Bridge =
         let col = Layout.yearCol f.Layout (max 0 (min (f.Layout.Years - 1) year))
