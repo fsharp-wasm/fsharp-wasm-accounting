@@ -255,16 +255,27 @@ let private keyRows : (string * string)[] =
     [| "Revenue", "Revenue"; "Gross margin", "GrossMargin"; "EBITDA", "EBITDA"; "EBITDA margin", "EBITDAMargin"
        "Net income", "NetIncome"; "Net margin", "NetMargin"; "Cash, year end", "Cash"; "Loan, year end", "Loan" |]
 
-let private values (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
+/// A chart of the quarters, and under it the key values by year.
+let private overview (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
+    let th = ui.Theme
     let l = s.Forecast.Layout
     let compact = w < Shell.compactBelow
     let pad = if compact then 8.0f else 16.0f
-    let header = if compact then min 160.0f (w * 0.42f) else 240.0f
+    let inner = w - 2.0f * pad
+    let header = if compact then min 160.0f (w * 0.44f) else 240.0f
     let metrics : Grid.Metrics =
-        { RowHeight = 44.0f; HeaderHeight = 40.0f; ColWidth = max 84.0f (min 160.0f ((w - 2.0f * pad - header) / float32 l.Years)); HeaderWidth = header }
-    let frame : Grid.Frame = { Rows = keyRows.Length; Cols = l.Years; Width = w - 2.0f * pad; Height = h - 2.0f * pad; Metrics = metrics }
-    Group [ ground ui.Theme.Background w h
-            shift pad pad
+        { RowHeight = 40.0f; HeaderHeight = 36.0f; ColWidth = max 84.0f (min 160.0f ((inner - header) / float32 l.Years)); HeaderWidth = header }
+    let picks, _ = segmented ui "chart" Charts.choices (fun c -> c = s.Chart) (fun c -> ui.Send(PickChart c))
+    let chartY = pad + th.ControlHeight + 8.0f
+    // the chart has the larger half of a phone, and a bit more on a desk
+    let chartH = max 180.0f ((h - chartY) * (if compact then 0.52f else 0.6f))
+    let gridY = chartY + chartH + 8.0f
+    let frame : Grid.Frame = { Rows = keyRows.Length; Cols = l.Years; Width = inner; Height = max 0.0f (h - gridY - pad); Metrics = metrics }
+    Group [ ground th.Background w h
+            shift pad pad picks
+            shift pad chartY
+                (Chart.view ui s.Hidden s.Pointer (fun at -> ui.Send(ChartPointer at)) (fun name -> ui.Send(ToggleSeries name)) (Charts.spec s.Forecast s.Cash s.Chart) inner chartH)
+            shift pad gridY
                 (Grid.view ui "key-values" "Key values by year"
                     { Frame = frame; State = Grid.start; Corner = s.Forecast.Model.Scenarios.[s.Forecast.Scenario].Name
                       Row = fun i -> { Label = fst keyRows.[i]; Level = 0; Group = false; Open = false }
@@ -362,12 +373,12 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
 // ---- the whole -------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 let private pages : (string * string * Icon) list =
-    [ "table", "Table", Lucide.layoutDashboard; "values", "Key values", Lucide.chartLine; "setup", "Set up", Lucide.settings; "checks", "Checks", Lucide.listChecks ]
+    [ "table", "Table", Lucide.layoutDashboard; "values", "Overview", Lucide.chartLine; "setup", "Set up", Lucide.settings; "checks", "Checks", Lucide.listChecks ]
 
 let private navId (p: Page) : string =
     match p with
     | Table -> "table"
-    | Values -> "values"
+    | Overview -> "values"
     | SetUp -> "setup"
     | Checks -> "checks"
 
@@ -387,7 +398,7 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
     let select (id: string) =
         ui.Send(
             match id with
-            | "values" -> Show Values
+            | "values" -> Show Overview
             | "checks" -> Show Checks
             | "setup" -> Show SetUp
             | _ -> Show Table)
@@ -404,7 +415,7 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
     let page =
         match s.Page with
         | Table -> table ui s area.W area.H
-        | Values -> values ui s area.W area.H
+        | Overview -> overview ui s area.W area.H
         | SetUp -> setUp ui s area.W area.H
         | Checks -> checks ui s area.W area.H
     Shell.view ui "shell" frame window page

@@ -111,7 +111,7 @@ let problems () : int = match page.State.Sheet with Some s -> s.Problems.Length 
 
 /// 0 the table, 1 the key values, 2 the set-up, 3 the checks.
 [<CompiledName("onPage")>]
-let onPage () : int = match page.State.Sheet with Some s -> (match s.Page with Table -> 0 | Values -> 1 | SetUp -> 2 | Checks -> 3) | None -> -1
+let onPage () : int = match page.State.Sheet with Some s -> (match s.Page with Table -> 0 | Overview -> 1 | SetUp -> 2 | Checks -> 3) | None -> -1
 
 /// Whether a month ends with less than no cash.
 [<CompiledName("runsOut")>]

@@ -92,6 +92,12 @@ let state =
             let m = send [ Scenario 2 ] (made "products")
             Expect.equal (sheet m).Forecast.Scenario 2 "slow customers"
             Expect.isTrue (sheet m).Shortfall.IsSome "its cash runs out"
+        testCase "the charts read the quarters of the rows they name, one line of cash for every scenario" <| fun () ->
+            let s = sheet (made "products")
+            let chart (choice: Charts.Choice) = Charts.spec s.Forecast s.Cash choice
+            Expect.equal (chart Charts.Result).Series.Length 3 "revenue, EBITDA, net income"
+            Expect.equal (chart Charts.Result).Categories.Length 12 "a quarter each"
+            Expect.equal (chart Charts.Scenarios).Series.Length s.Forecast.Model.Scenarios.Length "a line each"
         testCase "the name typed on the start page is the company's" <| fun () ->
             let m = State.init 2027 |> send [ NameText "Acme\nTrading"; Create ]
             Expect.equal (sheet m).Forecast.Model.Name "Acme Trading" "one line"
@@ -100,7 +106,7 @@ let state =
                 let app = App.create TextEngine.approximate 2027 (fun () -> 0.0)
                 app.Build(0.0f, size) |> ignore
                 app.Dispatch Create
-                for page in [ Table; Values; Checks ] do
+                for page in [ Table; Overview; Checks ] do
                     app.Dispatch(Show page)
                     app.Build(0.0f, size) |> ignore
                 Expect.isTrue app.Model.Sheet.IsSome "a sheet"

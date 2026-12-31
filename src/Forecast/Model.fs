@@ -15,7 +15,7 @@ type Depth =
 
 type Page =
     | Table
-    | Values
+    | Overview
     | SetUp
     | Checks
 
@@ -56,7 +56,13 @@ type Sheet =
       Refused: string * string
       /// The codes of the rows whose numbers stand on top of the table
       Pinned: string list
-      SetupOffset: float32 }
+      SetupOffset: float32
+      Chart: Charts.Choice
+      /// The series of the chart that are switched off, and where the pointer is over it
+      Hidden: string list
+      Pointer: Vec2 option
+      /// The cash of every scenario by quarter, found when a number changes
+      Cash: (string * float[])[] }
 
 type State =
     { Setup: Setup
@@ -104,6 +110,9 @@ type Msg =
     | CopyScenario
     | DeleteScenario
     | SetupScrolled of float32
+    | PickChart of Charts.Choice
+    | ToggleSeries of string
+    | ChartPointer of Vec2 option
     | Key of name: string * shift: bool
     | Typed of string
 
@@ -149,7 +158,7 @@ module State =
                 |> Seq.tryFind (fun col -> Forecast.number f row col < -0.5)
                 |> Option.map (fun col -> f.Layout.Cols.[col].Label)
             | _ -> None
-        { s with Problems = Forecast.problems f; Shortfall = shortfall }
+        { s with Problems = Forecast.problems f; Shortfall = shortfall; Cash = Charts.cashByScenario f.Model }
 
     /// A sheet of a model, looked at as a newly opened one is.
     let private sheetOf (compact: bool) (model: FSharp.Wasm.Forecast.Model) (scenario: int) : Sheet =
@@ -173,7 +182,11 @@ module State =
           Form = Form.start
           Refused = "", ""
           Pinned = [ "Revenue"; "EBITDAMargin"; "NetIncome"; "Cash" ]
-          SetupOffset = 0.0f }
+          SetupOffset = 0.0f
+          Chart = Charts.Result
+          Hidden = []
+          Pointer = None
+          Cash = [||] }
         |> checkedSheet
 
     /// A new forecast; the one that was open is a step back from it.
@@ -359,6 +372,9 @@ module State =
         | Cancel -> m |> onSheet (fun s -> { s with Target = None; Message = "" })
         | Configure code -> m |> onSheet (fun s -> { s with Page = SetUp; Section = Config.ThisRow; Subject = Some code; Form = Form.start; Target = None; Refused = "", ""; SetupOffset = 0.0f })
         | SetSection section -> m |> onSheet (fun s -> { s with Section = section; Form = Form.start; Refused = "", ""; SetupOffset = 0.0f })
+        | PickChart choice -> m |> onSheet (fun s -> { s with Chart = choice; Hidden = []; Pointer = None })
+        | ToggleSeries name -> m |> onSheet (fun s -> { s with Hidden = (if List.contains name s.Hidden then List.filter ((<>) name) s.Hidden else name :: s.Hidden) })
+        | ChartPointer at -> m |> onSheet (fun s -> { s with Pointer = at })
         | SetupScrolled offset -> m |> onSheet (fun s -> { s with SetupOffset = offset })
         | FormState form -> m |> onSheet (fun s -> { s with Form = form })
         | Commit(field, value) -> m |> onSheet (commit field value)
