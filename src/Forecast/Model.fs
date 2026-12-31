@@ -17,6 +17,7 @@ type Depth =
 type Page =
     | Table
     | Overview
+    | PlanActual
     | SetUp
     | Checks
 
@@ -77,6 +78,9 @@ type Sheet =
       /// The budget as it was last approved, which the forecast is compared with, and whether the table shows the differences
       Budget: Forecast option
       Variance: bool
+      /// The months that are over, against the budget (or the plan without them), and where their table is scrolled to
+      Variances: Variance[]
+      VarianceGrid: Grid.State
       /// The moves of the budget's life, and whether this person may approve
       Journal: Journal<Cycle.Event>
       Approver: bool
@@ -150,6 +154,11 @@ type Msg =
     | ToggleSeries of string
     | ChartPointer of Vec2 option
     | Download
+    /// A file of actuals asked for, its text when it has come, and all actuals forgotten
+    | ImportActuals
+    | Imported of text: string
+    | DropActuals
+    | VarianceScrolled of Grid.State
     | Key of name: string * shift: bool
     | Typed of string
 
@@ -198,7 +207,12 @@ module State =
                     let lowest, x = cash |> Array.minBy snd
                     { First = label first; Need = -x; Lowest = label lowest })
             | _ -> None
-        { s with Problems = Forecast.problems f; Shortfall = shortfall; Cash = Charts.cashByScenario f.Model }
+        let variances =
+            if f.Model.Actuals.Length = 0 then [||]
+            else
+                let plan = s.Budget |> Option.defaultWith (fun () -> Forecast.create { f.Model with Actuals = [||] } f.Scenario)
+                Actuals.against plan f
+        { s with Problems = Forecast.problems f; Shortfall = shortfall; Cash = Charts.cashByScenario f.Model; Variances = variances }
 
     /// A sheet of a model, looked at as a newly opened one is.
     let private sheetOf (compact: bool) (model: FSharp.Wasm.Forecast.Model) (scenario: int) : Sheet =
@@ -220,6 +234,8 @@ module State =
           Future = []
           Budget = None
           Variance = false
+          Variances = [||]
+          VarianceGrid = Grid.start
           Journal = Journal.empty
           Approver = true
           Section = Config.ThisRow
@@ -253,7 +269,8 @@ module State =
         else
             let f = s.Forecast
             let row, col = vr.[r], vc.[c]
-            let writing = if Cycle.locked s.Journal then None else Cells.writing f row col
+            // an actual is what it is, and a locked budget is not written into
+            let writing = if Cycle.locked s.Journal || (Forecast.actual f row col).IsSome then None else Cells.writing f row col
             let buf =
                 match writing with
                 | Some(Cells.From _ as w) -> TextBuf.selectedAll (Cells.text f row w)
@@ -368,10 +385,22 @@ module State =
         if not (List.contains e.Move (Cycle.moves s.Approver s.Journal)) then s
         elif e.Move = Cycle.Submit && s.Problems.Length > 0 then { s with Message = "Clear the checks before it is sent for review." }
         else
-            { s with
-                Journal = Journal.append [] e s.Journal
-                Budget = (if e.Move = Cycle.Approve then Some(Forecast.create s.Forecast.Model s.Forecast.Scenario) else s.Budget)
-                Past = []; Future = []; Target = None; Message = ""; Refused = "", ""; Form = Form.start }
+            checkedSheet
+                { s with
+                    Journal = Journal.append [] e s.Journal
+                    Budget = (if e.Move = Cycle.Approve then Some(Forecast.create s.Forecast.Model s.Forecast.Scenario) else s.Budget)
+                    Past = []; Future = []; Target = None; Message = ""; Refused = "", ""; Form = Form.start }
+
+    /// Actuals are what happened, not a part of the plan: they come in whether the budget is locked or not.
+    let private known (actuals: Actual[]) (s: Sheet) : Sheet =
+        match Cells.sound { s.Forecast.Model with Actuals = actuals } s.Forecast.Scenario with
+        | Ok f -> taken s.Forecast.Model f s
+        | Error why -> { s with Message = why }
+
+    let private imported (text: string) (s: Sheet) : Sheet =
+        match Actuals.ofCsv s.Forecast.Model text with
+        | Ok incoming -> known (Actuals.merge s.Forecast.Model.Actuals incoming) s
+        | Error why -> { s with Message = why.[0] + (if why.Length > 1 then " (and " + string (why.Length - 1) + " more)" else "") }
 
     let private typing (change: TextBuf -> TextBuf) (s: Sheet) : Sheet =
         { s with Target = s.Target |> Option.map (fun t -> { t with Buf = change t.Buf }); Message = "" }
@@ -398,7 +427,11 @@ module State =
         // saving a file is the host's (see `App.create`)
         | UiMsg _
         | Download
+        | ImportActuals
         | Request _ -> m
+        | Imported text -> m |> onSheet (imported text)
+        | DropActuals -> m |> onSheet (known [||])
+        | VarianceScrolled g -> m |> onSheet (fun s -> { s with VarianceGrid = g })
         | Resize size -> { m with Viewport = size }
         | PickTemplate id -> { m with Setup = { m.Setup with Template = id } }
         | NameText t -> { m with Setup = { m.Setup with Name = TextBuf.create (TextBuf.line t) } }

@@ -6,6 +6,8 @@ open FSharp.Wasm.Forecast
 open Wasmecto
 open ForecastApp
 
+let private noPorts : App.Ports = { Save = (fun _ _ -> ()); Pick = ignore; Today = fun () -> 0.0 }
+
 let private send (msgs: Msg list) (m: State) = msgs |> List.fold (State.update true) m
 let private made (template: string) = State.init 2027 |> send [ PickTemplate template; Create ]
 let private sheet (m: State) = m.Sheet.Value
@@ -105,10 +107,10 @@ let state =
             Expect.equal (sheet m).Forecast.Model.Name "Acme Trading" "one line"
         testCase "every page draws on a phone and on a desk" <| fun () ->
             for size in [ Vec2.create 390.0f 600.0f; Vec2.create 1280.0f 800.0f ] do
-                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun () -> 0.0) (fun _ _ -> ())
+                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) noPorts
                 app.Build(0.0f, size) |> ignore
                 app.Dispatch Create
-                for page in [ Table; Overview; Checks ] do
+                for page in [ Table; Overview; PlanActual; Checks ] do
                     app.Dispatch(Show page)
                     app.Build(0.0f, size) |> ignore
                 Expect.isTrue app.Model.Sheet.IsSome "a sheet"
@@ -164,7 +166,7 @@ let configuring =
             Expect.equal (sheet (send [ DeleteScenario ] m)).Forecast.Model.Scenarios.Length count "not the base"
         testCase "every section of the set-up draws, on a phone and on a desk" <| fun () ->
             for size in [ Vec2.create 390.0f 600.0f; Vec2.create 1280.0f 800.0f ] do
-                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun () -> 0.0) (fun _ _ -> ())
+                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) noPorts
                 app.Build(0.0f, size) |> ignore
                 app.Dispatch Create
                 app.Dispatch(Show SetUp)
@@ -180,7 +182,7 @@ let keeping =
     testList "Keeping the forecast" [
         testCase "the download is every row by every month, quarter and year, in numbers; a name that reads as a formula stays a text" <| fun () ->
             let saved = ResizeArray<string * string>()
-            let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun () -> 0.0) (fun name text -> saved.Add((name, text)))
+            let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) { noPorts with Save = fun name text -> saved.Add((name, text)) }
             app.Dispatch Create
             app.Dispatch(Configure "Rent")
             app.Dispatch(Commit("label", "=1+1"))
@@ -228,6 +230,24 @@ let keeping =
                 Expect.equal (kept.Budget |> Option.map fst) (Some budget.Model) "the budget is kept"
                 Expect.equal (kept.Journal |> List.map (fun e -> e.Move)) [ Cycle.Submit; Cycle.Approve; Cycle.Return ] "and the moves"
             | Error why -> failwith why
+        testCase "actuals come in from a file, also into an approved budget, and are set against it month by month" <| fun () ->
+            // a file comes after it was asked for, as in a browser
+            let asked = ResizeArray<string -> unit>()
+            let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) { noPorts with Pick = fun got -> asked.Add got }
+            for msg in [ Create; Request Cycle.Submit; Request Cycle.Approve; ImportActuals ] do app.Dispatch msg
+            asked.[0] "row,month,value\nRevenue,2027-01,1\nRent,2027-01,9999\n"
+            let s = app.Model.Sheet.Value
+            Expect.isTrue (s.Message <> "") "a total has no actual of its own: said, and nothing is taken"
+            Expect.equal s.Variances.Length 0 "none"
+            let good = "row,month,value\nRent,2027-01,9999\n"
+            app.Dispatch(Imported good)
+            let s = app.Model.Sheet.Value
+            let v = s.Variances.[0]
+            Expect.equal (v.Month, v.Actual) ("Jan 2027", 9999.0) "read"
+            Expect.isTrue (v.Plan <> v.Actual) "against the budget"
+            Expect.equal (Cycle.stage s.Journal) Cycle.Approved "still approved"
+            app.Dispatch DropActuals
+            Expect.equal app.Model.Sheet.Value.Variances.Length 0 "forgotten"
         testCase "the year of the key values is chosen in the settings, and kept" <| fun () ->
             let m = made "products" |> send [ Show SetUp; SetSection Config.Company; Commit("period", "2029") ]
             Expect.equal (sheet m).Period (Some 2) "the third year"
