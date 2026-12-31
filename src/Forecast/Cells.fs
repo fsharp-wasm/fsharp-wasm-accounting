@@ -1,0 +1,85 @@
+/// What of a forecast a person writes, and what writing it does: a driver's number from a month on, a row's formula, a balance's opening.  Pure but for the book of the
+/// forecast, which a driver changes in place (`Forecast.setDriver`); a formula is tried on a book of its own and taken only when no cell is an error.
+module ForecastApp.Cells
+
+open FSharp.Wasm.Data
+open FSharp.Wasm.Formula
+open FSharp.Wasm.Forecast
+
+type Writing =
+    | From of month: int
+    | Formula
+    | Opening
+
+/// What may be written in a cell; None where it is the sum of the rows below it, or nothing.
+let writing (f: Forecast) (r: int) (c: int) : Writing option =
+    let row = f.Model.Rows.[r]
+    let col = f.Layout.Cols.[c]
+    match row.Kind, col.Span with
+    | Kind.Driver, _ -> Some(From(max 1 col.First))
+    // what a row starts from: a balance, or a calc that reads the month before
+    | Kind.Calc, Span.Opening -> if row.Fold = Fold.Balance || row.Opening <> "" then Some Opening else None
+    | Kind.Calc, _ -> Some Formula
+    | _ -> None
+
+let private percent (row: Row) : bool = row.Display = Display.Percent
+
+let title (f: Forecast) (r: int) (w: Writing option) : string =
+    let row = f.Model.Rows.[r]
+    match w with
+    | Some(From m) -> row.Label + (if percent row then " (%)" else "") + " from " + f.Layout.Cols.[Layout.monthCol m].Label + " on"
+    | Some Formula -> row.Label + " (" + row.Code + ") ="
+    | Some Opening -> row.Label + " at the start"
+    | None -> row.Label + (if row.Kind = Kind.Total then ": the sum of the rows below it" else ": nothing to write here")
+
+/// What is in the field when a cell is opened.
+let text (f: Forecast) (r: int) (w: Writing) : string =
+    let row = f.Model.Rows.[r]
+    match w with
+    | From m ->
+        let v = Forecast.number f r (Layout.monthCol m)
+        Value.numberText (if percent row then v * 100.0 else v)
+    | Formula -> row.Formula
+    | Opening -> row.Opening
+
+/// A number as a person writes it: thousands may be set off by commas, a percent with or without its sign.
+let number (row: Row) (typed: string) : float option =
+    Numbers.parseFloat (typed.Replace(",", "").Replace("%", "").Trim())
+    |> Option.filter Numbers.isFinite
+    |> Option.map (fun v -> if percent row then v / 100.0 else v)
+
+let private inWords (error: string) : string =
+    match error with
+    | "#NAME?" -> "A name in the formula is not a row."
+    | "#CYCLE!" -> "The formula reads itself. Read the month before with [-1]."
+    | "#DIV/0!" -> "It divides by zero somewhere. Try IFERROR(…, 0)."
+    | "#ERROR!" -> "The formula cannot be read."
+    | e -> "The formula gives " + e + "."
+
+/// The forecast with a row replaced, if no cell of it is an error.
+let private tried (f: Forecast) (r: int) (row: Row) : Result<Forecast, string> =
+    let rows = Array.copy f.Model.Rows
+    rows.[r] <- row
+    let candidate = Forecast.create { f.Model with Rows = rows } f.Scenario
+    let failed =
+        Forecast.problems candidate
+        |> Array.tryPick (fun p ->
+            match Forecast.value candidate p.Row p.Col with
+            | Err _ -> Some(Forecast.show candidate p.Row p.Col)
+            | _ -> None)
+    match failed with
+    | Some e -> Error(inWords e)
+    | None -> Ok candidate
+
+/// The forecast with what was typed written into a row, or why it cannot be.
+let write (f: Forecast) (r: int) (w: Writing) (typed: string) : Result<Forecast, string> =
+    let row = f.Model.Rows.[r]
+    match w with
+    | From m ->
+        match number row typed with
+        | Some v -> Ok(Forecast.setDriver f r m v)
+        | None -> Error "Type a number, for example 1,200 or 5%."
+    | Formula ->
+        if typed.Trim() = "" then Error "A row needs a formula."
+        else tried f r { row with Formula = typed.Trim() }
+    | Opening -> tried f r { row with Opening = typed.Trim() }

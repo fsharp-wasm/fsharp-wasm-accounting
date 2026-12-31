@@ -21,6 +21,13 @@ type Page =
 /// What the first page asks before a forecast is made.
 type Setup = { Template: string; Name: TextBuf; Year: int }
 
+/// The cell that is opened: the row by its code and the column by its key, so that folding does not move it.
+type Target =
+    { Code: string
+      Col: string
+      Writing: Cells.Writing option
+      Buf: TextBuf }
+
 type Sheet =
     { Forecast: Forecast
       /// Codes of the rows that are folded
@@ -33,7 +40,13 @@ type Sheet =
       /// Found when the book changes, not on every frame
       Problems: Problem[]
       /// The first month that ends with less than no cash, as its column says it
-      Shortfall: string option }
+      Shortfall: string option
+      Target: Target option
+      /// Why what was typed was not taken
+      Message: string
+      /// The models before each change and the ones that were taken back: a model is a value, so a step is one
+      Past: FSharp.Wasm.Forecast.Model list
+      Future: FSharp.Wasm.Forecast.Model list }
 
 type State =
     { Setup: Setup
@@ -59,6 +72,13 @@ type Msg =
     | GridState of Grid.State
     | ToggleScenarios
     | Scenario of int
+    | OpenCell of row: int * col: int
+    | EditText of string
+    | EditCaret of int * bool
+    | Apply
+    | Cancel
+    | Undo
+    | Redo
     | Key of name: string * shift: bool
     | Typed of string
 
@@ -117,16 +137,78 @@ module State =
           Page = Table
           ScenarioOpen = false
           Problems = [||]
-          Shortfall = None }
+          Shortfall = None
+          Target = None
+          Message = ""
+          Past = []
+          Future = [] }
         |> checkedSheet
 
     let private toggle (key: string) (set: Set<string>) : Set<string> = if Set.contains key set then Set.remove key set else Set.add key set
 
     let private onSheet (change: Sheet -> Sheet) (m: State) : State = { m with Sheet = m.Sheet |> Option.map change }
 
-    /// The key of a list that is open closes it, the others move in the table.
-    let private onKey (name: string) (s: Sheet) : Sheet =
-        if s.ScenarioOpen && name = "Escape" then { s with ScenarioOpen = false } else s
+    /// The cell at a place of the table, opened: a number is selected whole, so that typing replaces it; a formula is gone on with.
+    let private openCell (r: int) (c: int) (s: Sheet) : Sheet =
+        let vr = rows s
+        let vc = cols s
+        // a heading has no cells
+        if r >= vr.Length || c >= vc.Length || s.Forecast.Model.Rows.[vr.[r]].Kind = Kind.Header then { s with Target = None }
+        else
+            let f = s.Forecast
+            let row, col = vr.[r], vc.[c]
+            let writing = Cells.writing f row col
+            let buf =
+                match writing with
+                | Some(Cells.From _ as w) -> TextBuf.selectedAll (Cells.text f row w)
+                | Some w -> TextBuf.create (Cells.text f row w)
+                | None -> TextBuf.empty
+            { s with Target = Some { Code = f.Model.Rows.[row].Code; Col = f.Layout.Cols.[col].Key; Writing = writing; Buf = buf }; Message = "" }
+
+    /// The row and the column of the opened cell, by their indices in the forecast.
+    let placeOf (s: Sheet) (t: Target) : (int * int) option =
+        match s.Forecast.Codes.TryGetValue(t.Code.ToLowerInvariant()), s.Forecast.Layout.Cols |> Array.tryFindIndex (fun c -> c.Key = t.Col) with
+        | (true, r), Some c -> Some(r, c)
+        | _ -> None
+
+    /// What is folded moves the lines under the selection: it is let go.
+    let private unselected (s: Sheet) : Sheet = { s with Grid = { s.Grid with Selected = None; Anchor = None }; Target = None; Message = "" }
+
+    let private apply (s: Sheet) : Sheet =
+        match s.Target with
+        | Some({ Writing = Some w } as t) ->
+            match placeOf s t with
+            | Some(r, _) ->
+                let before = s.Forecast.Model
+                match Cells.write s.Forecast r w t.Buf.Text with
+                | Ok next -> checkedSheet { s with Forecast = next; Target = None; Message = ""; Past = before :: List.truncate 99 s.Past; Future = [] }
+                | Error why -> { s with Message = why }
+            | None -> s
+        | _ -> s
+
+    /// Back and forth between the models: a book is made of the one that is taken.
+    let private step (back: bool) (s: Sheet) : Sheet =
+        match (if back then s.Past else s.Future) with
+        | [] -> s
+        | model :: rest ->
+            let now = s.Forecast.Model
+            let moved = { s with Forecast = Forecast.create model s.Forecast.Scenario; Target = None; Message = "" }
+            checkedSheet (if back then { moved with Past = rest; Future = now :: s.Future } else { moved with Future = rest; Past = now :: s.Past })
+
+    let private typing (change: TextBuf -> TextBuf) (s: Sheet) : Sheet =
+        { s with Target = s.Target |> Option.map (fun t -> { t with Buf = change t.Buf }); Message = "" }
+
+    /// The keys that the table and the widgets leave: Escape closes what is open, Enter takes what is written, the rest write it.
+    let private onKey (name: string) (shift: bool) (s: Sheet) : Sheet =
+        match name, s.Target with
+        | "Escape", _ when s.ScenarioOpen -> { s with ScenarioOpen = false }
+        | "Escape", _ -> { s with Target = None; Message = "" }
+        | "Enter", _ -> apply s
+        | _, Some t ->
+            match TextBuf.key shift name t.Buf with
+            | Some buf -> typing (fun _ -> buf) s
+            | None -> s
+        | _ -> s
 
     let update (compact: bool) (m: State) (msg: Msg) : State =
         match msg with
@@ -143,25 +225,38 @@ module State =
         | ToggleRow i ->
             m |> onSheet (fun s ->
                 let visible = rows s
-                if i < visible.Length then { s with Folded = toggle s.Forecast.Model.Rows.[visible.[i]].Code s.Folded } else s)
+                if i < visible.Length then unselected { s with Folded = toggle s.Forecast.Model.Rows.[visible.[i]].Code s.Folded } else s)
         | ToggleCol i ->
             m |> onSheet (fun s ->
                 let visible = cols s
-                if i < visible.Length then { s with Open = toggle s.Forecast.Layout.Cols.[visible.[i]].Key s.Open } else s)
-        | SetDepth d -> m |> onSheet (fun s -> { s with Open = openAt s.Forecast.Layout d })
+                if i < visible.Length then unselected { s with Open = toggle s.Forecast.Layout.Cols.[visible.[i]].Key s.Open } else s)
+        | SetDepth d -> m |> onSheet (fun s -> unselected { s with Open = openAt s.Forecast.Layout d })
         | FoldAll fold ->
             m |> onSheet (fun s ->
                 let all = s.Forecast.Model.Rows
                 let groups = [ for i in 0 .. all.Length - 1 do if Row.hasChildren all i then all.[i].Code ]
-                { s with Folded = if fold then Set.ofList groups else Set.empty })
-        | GridState g -> m |> onSheet (fun s -> { s with Grid = g })
+                unselected { s with Folded = if fold then Set.ofList groups else Set.empty })
+        | GridState g ->
+            // a cell that is newly selected is opened; a scroll leaves what is open as it is
+            m |> onSheet (fun s ->
+                let next = { s with Grid = g }
+                match g.Selected with
+                | Some(r, c) when g.Selected <> s.Grid.Selected -> openCell r c next
+                | _ -> next)
+        | OpenCell(r, c) -> m |> onSheet (openCell r c)
+        | EditText t -> m |> onSheet (typing (fun _ -> TextBuf.create (TextBuf.line t)))
+        | EditCaret(i, extend) -> m |> onSheet (typing (TextBuf.moveTo i extend))
+        | Apply -> m |> onSheet apply
+        | Cancel -> m |> onSheet (fun s -> { s with Target = None; Message = "" })
+        | Undo -> m |> onSheet (step true)
+        | Redo -> m |> onSheet (step false)
         | ToggleScenarios -> m |> onSheet (fun s -> { s with ScenarioOpen = not s.ScenarioOpen })
         | Scenario i ->
             m |> onSheet (fun s ->
-                checkedSheet { s with Forecast = Forecast.useScenario s.Forecast i; ScenarioOpen = false })
+                checkedSheet { s with Forecast = Forecast.useScenario s.Forecast i; ScenarioOpen = false; Target = None; Message = "" })
         | Key(name, shift) ->
             match m.Sheet with
-            | Some _ -> m |> onSheet (onKey name)
+            | Some _ -> m |> onSheet (onKey name shift)
             | None when name = "Enter" -> { m with Sheet = Some(sheet compact m m.Setup) }
             | None ->
                 match TextBuf.key shift name m.Setup.Name with
@@ -169,5 +264,5 @@ module State =
                 | None -> m
         | Typed text ->
             match m.Sheet with
-            | Some _ -> m
+            | Some _ -> m |> onSheet (typing (TextBuf.typed text))
             | None -> { m with Setup = { m.Setup with Name = TextBuf.typed text m.Setup.Name } }

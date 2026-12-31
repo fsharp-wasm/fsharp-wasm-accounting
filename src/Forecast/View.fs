@@ -114,7 +114,7 @@ let private grid (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
           OnState = fun g -> ui.Send(GridState g)
           OnToggleRow = fun i -> ui.Send(ToggleRow i)
           OnToggleCol = fun i -> ui.Send(ToggleCol i)
-          OnOpen = fun _ _ -> () }
+          OnOpen = fun r c -> ui.Send(OpenCell(r, c)) }
 
 /// The year the selected column is in, else the first.
 let private yearOf (s: Sheet) : int =
@@ -161,6 +161,37 @@ let private strip (ui: Ui<Msg>) (s: Sheet) (w: float32) : Scene * float32 =
     let lines = (tiles.Length + across - 1) / across
     Group [ for i in 0 .. tiles.Length - 1 -> tile i ], float32 lines * h + float32 (lines - 1) * gap
 
+/// The opened cell: what it is, a field to write it in, and why it was not taken.  It stands where the key values stand, so that the table stays where it is.
+let private editBar (ui: Ui<Msg>) (s: Sheet) (t: Target) (w: float32) : Scene * float32 =
+    let th = ui.Theme
+    match State.placeOf s t with
+    | None -> Empty, 0.0f
+    | Some(r, _) ->
+        let small = th.FontSize - 2.0f
+        let line (color: Color) (message: string) = text ui small color (Ui.ellipsis ui small w message)
+        let close = Toolbar.item "cancel" "Close" (icon Lucide.x) true (fun () -> ui.Send Cancel)
+        let tools =
+            match t.Writing with
+            | Some _ -> [ Toolbar.item "apply" "Set" (icon Lucide.check) true (fun () -> ui.Send Apply); close ]
+            | None -> [ close ]
+        let toolsW = Toolbar.width ui tools
+        let field =
+            match t.Writing with
+            | Some _ ->
+                TextField.viewEditing ui "cell-value" (Cells.title s.Forecast r t.Writing) (fun v -> ui.Send(EditText v)) (fun i extend -> ui.Send(EditCaret(i, extend)))
+                    { Value = t.Buf.Text; Placeholder = ""; Width = w - toolsW - th.Gap; Height = 0.0f; Caret = t.Buf.Caret; Anchor = t.Buf.Anchor; Active = false }
+            | None -> Empty
+        let bar (y: float32) = shift (w - toolsW) y (Toolbar.view ui "cell-tools" "The cell" tools)
+        match t.Writing with
+        // a sum has nothing to write: what it is, on one line
+        | None -> Group [ shift 0.0f ((Toolbar.toolSize ui - small * 1.2f) * 0.5f) (line th.TextMuted (Cells.title s.Forecast r None)); bar 0.0f ], Toolbar.toolSize ui
+        | Some _ ->
+            Group [ line th.TextMuted (Cells.title s.Forecast r t.Writing)
+                    shift 0.0f 22.0f field
+                    bar (22.0f + (th.ControlHeight - Toolbar.toolSize ui) * 0.5f)
+                    if s.Message <> "" then shift 0.0f (26.0f + th.ControlHeight) (line th.Danger s.Message) ],
+            22.0f + th.ControlHeight + (if s.Message <> "" then 24.0f else 0.0f)
+
 let private depthOf (s: Sheet) : Depth option =
     let l = s.Forecast.Layout
     if s.Open.IsEmpty then Some Years
@@ -177,7 +208,9 @@ let private table (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
     let depths, depthsW =
         segmented ui "depth" [ "Years", Years; "Quarters", Quarters; "Months", Months ] (fun d -> depth = Some d) (fun d -> ui.Send(SetDepth d))
     let folds =
-        [ Toolbar.item "open-all" "Open every section" (icon Lucide.chevronsUpDown) true (fun () -> ui.Send(FoldAll false))
+        [ Toolbar.item "undo" "Undo" (icon Lucide.undo2) (not s.Past.IsEmpty) (fun () -> ui.Send Undo)
+          Toolbar.item "redo" "Redo" (icon Lucide.redo2) (not s.Future.IsEmpty) (fun () -> ui.Send Redo)
+          Toolbar.item "open-all" "Open every section" (icon Lucide.chevronsUpDown) true (fun () -> ui.Send(FoldAll false))
           Toolbar.item "fold-all" "Fold every section" (icon Lucide.chevronsDownUp) true (fun () -> ui.Send(FoldAll true)) ]
     let foldsW = Toolbar.width ui folds
     let names = s.Forecast.Model.Scenarios |> Array.map (fun sc -> sc.Name) |> List.ofArray
@@ -190,13 +223,16 @@ let private table (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
     let depthsY = if narrow then pad + line else pad
     let depthsX = if narrow then pad else pad + 220.0f + th.Gap
     let barsH = if narrow then 2.0f * line else line
-    let keys, keysH = strip ui s inner
+    let keys, keysH =
+        match s.Target with
+        | Some t -> editBar ui s t inner
+        | None -> strip ui s inner
     let gridY = pad + barsH + keysH + 8.0f
     Group [ ground th.Background w h
             shift pad gridY (grid ui s inner (max 0.0f (h - gridY - pad)))
             shift pad (pad + barsH) keys
             shift depthsX depthsY depths
-            shift (w - pad - foldsW) (pad + (th.ControlHeight - Toolbar.toolSize ui) * 0.5f) (Toolbar.view ui "folds" "Sections" folds)
+            shift (w - pad - foldsW) (pad + (th.ControlHeight - Toolbar.toolSize ui) * 0.5f) (Toolbar.view ui "folds" "Steps and sections" folds)
             // the list of the scenarios lies over what is below it
             shift pad pad scenarios ]
 
@@ -297,4 +333,9 @@ let view (ui: Ui<Msg>) (window: Vec2) (m: State) : Scene =
     Ui.rootText ui (fun k -> ui.Send(Key(k, (ui.State.Shift)))) (fun t -> ui.Send(Typed t)) body
 
 /// Whether what has the focus is typed into: a touch screen then shows its keyboard.
-let keyboard (focus: string option) (m: State) : int = if m.Sheet.IsNone && focus = Some "company" then 1 else 0
+let keyboard (focus: string option) (m: State) : int =
+    match m.Sheet, focus with
+    | None, Some "company" -> 1
+    | Some { Target = Some { Writing = Some(Cells.From _) } }, Some "cell-value" -> 2
+    | Some { Target = Some { Writing = Some _ } }, Some "cell-value" -> 1
+    | _ -> 0
