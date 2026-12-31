@@ -1,6 +1,6 @@
 /// What the charts of a forecast show: the numbers each one is drawn from, read off the book, and the spec that draws them.  Pure: a chart is laid out again only when its numbers
 /// are others (they are compared by value), and a test reads a figure without drawing it.
-namespace ForecastApp.Charts
+namespace ForecastApp.Plots
 
 open FSharp.Math
 open FSharp.Graphics.Plot

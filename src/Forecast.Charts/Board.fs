@@ -1,6 +1,6 @@
 /// The charts of one forecast on the data graph (FSharp.Graphics.Charts.Live).  The numbers of each chart are a source; a change of a driver or of the scenario sets them, and only the
 /// charts whose numbers are others are laid out again, their marks moving to the new places.  One object for one sheet: the page keeps it beside the forecast.
-namespace ForecastApp.Charts
+namespace ForecastApp.Plots
 
 open FSharp.Math
 open FSharp.Graphics.Scene

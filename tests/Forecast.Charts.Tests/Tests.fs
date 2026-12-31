@@ -1,4 +1,4 @@
-module ForecastApp.Charts.Tests.Tests
+module ForecastApp.Plots.Tests.Tests
 
 open FSharp.Math
 open FSharp.Graphics.Core
@@ -6,7 +6,7 @@ open FSharp.Graphics.Charts
 open FSharp.Graphics.Plot
 open FSharp.Wasm.Forecast
 open Wasmecto
-open ForecastApp.Charts
+open ForecastApp.Plots
 
 let private book () = Forecast.create (Templates.products "Shop" 2027 36) 0
 let private near (a: float) (b: float) = abs (a - b) < 0.5

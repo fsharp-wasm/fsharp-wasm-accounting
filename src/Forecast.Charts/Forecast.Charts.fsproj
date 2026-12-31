@@ -4,7 +4,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>FSharp.Wasm.ForecastApp.Charts</AssemblyName>
-    <RootNamespace>ForecastApp.Charts</RootNamespace>
+    <RootNamespace>ForecastApp.Plots</RootNamespace>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
