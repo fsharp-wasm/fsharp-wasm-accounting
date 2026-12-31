@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The charts of a forecast, following it: the numbers of FSharp.Wasm.Forecast on the data graph, drawn by FSharp.Graphics.Plot through FSharp.Graphics.Charts.Live.  Library only, no
+       page: the app (../Forecast) keeps a `Board` beside its forecast and places the scenes.  Runs under .NET and as WebAssembly GC. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>FSharp.Wasm.ForecastApp.Charts</AssemblyName>
+    <RootNamespace>ForecastApp.Plots</RootNamespace>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Figures.fs" />
+    <Compile Include="Board.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Wasm.Forecast" />
+    <PackageReference Include="FSharp.Wasm.Graph" />
+    <PackageReference Include="FSharp.Graphics.Plot" />
+    <PackageReference Include="FSharp.Graphics.Charts.Live" />
+  </ItemGroup>
+</Project>

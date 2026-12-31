@@ -180,3 +180,8 @@ is fixed in the compiler, not worked around here).
 ## License
 
 [Apache-2.0](LICENSE).
+
+## The charts of the forecast
+
+`src/Forecast.Charts` draws a forecast and follows it (FSharp.Graphics.Plot through FSharp.Graphics.Charts.Live): revenue and EBITDA by quarter, cash by month with the month it runs out, the bridge from revenue to net income of a year, and the cash of every scenario. The entry point is `Board(forecast, alert)`: `Follow forecast` after a change, `Scene(kind, colors, w, h)` for a box, `Advance now` in the host's frame (true: draw again). Only a chart whose numbers changed is laid out again.
+
