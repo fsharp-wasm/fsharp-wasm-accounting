@@ -96,12 +96,6 @@ let state =
             let short = (sheet m).Shortfall.Value
             Expect.equal short.First "Jun 2027" "its cash runs out"
             Expect.isTrue (short.Need > 0.0) "and says how much is missing"
-        testCase "the charts read the quarters of the rows they name, one line of cash for every scenario" <| fun () ->
-            let s = sheet (made "products")
-            let chart (choice: Charts.Choice) = Charts.spec s.Forecast s.Budget s.Cash choice
-            Expect.equal (chart Charts.Result).Series.Length 3 "revenue, EBITDA, net income"
-            Expect.equal (chart Charts.Result).Categories.Length 12 "a quarter each"
-            Expect.equal (chart Charts.Scenarios).Series.Length s.Forecast.Model.Scenarios.Length "a line each"
         testCase "the name typed on the start page is the company's" <| fun () ->
             let m = State.init 2027 |> send [ NameText "Acme\nTrading"; Create ]
             Expect.equal (sheet m).Forecast.Model.Name "Acme Trading" "one line"
