@@ -95,8 +95,17 @@ let private colLine (s: Sheet) (i: int) : Grid.Line =
         | _ -> 0
     { Label = c.Label; Level = level; Group = (c.Span = Span.Year || c.Span = Span.Quarter); Open = Set.contains c.Key s.Open }
 
+/// A cell as the sheet looks at it: its number, or how far that is from the budget.
+let private shownAt (s: Sheet) (r: int) (c: int) : string =
+    match s.Variance, s.Budget with
+    | true, Some budget ->
+        match Cells.against budget s.Forecast r c with
+        | Some x -> Cells.signed s.Forecast.Model.Rows.[r].Display x
+        | None -> "–"
+    | _ -> Forecast.show s.Forecast r c
+
 let private cell (s: Sheet) (r: int) (c: int) : Grid.Cell =
-    let shown = if s.Forecast.Model.Rows.[r].Kind = Kind.Header then "" else Forecast.show s.Forecast r c
+    let shown = if s.Forecast.Model.Rows.[r].Kind = Kind.Header then "" else shownAt s r c
     { Text = shown; Muted = (shown = "–"); Left = false }
 
 let private grid (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
@@ -107,13 +116,16 @@ let private grid (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
         if compact then { RowHeight = 44.0f; HeaderHeight = 44.0f; ColWidth = 96.0f; HeaderWidth = min 180.0f (w * 0.46f) }
         else { RowHeight = max 30.0f ui.Theme.Target; HeaderHeight = 36.0f; ColWidth = 112.0f; HeaderWidth = 300.0f }
     let frame : Grid.Frame = { Rows = rows.Length; Cols = cols.Length; Width = w; Height = h; Metrics = metrics }
-    // what a driver holds is typed, so it is marked: the other numbers follow from it
-    let mark (r: int) (_: int) =
-        if s.Forecast.Model.Rows.[rows.[r]].Kind = Kind.Driver then ValueSome(Color.withAlpha 0.10f ui.Theme.Accent) else ValueNone
+    // what a driver holds is typed, so it is marked: the other numbers follow from it.  Against the budget, what differs is marked
+    let mark (r: int) (c: int) =
+        let marked =
+            if s.Variance then (let shown = (cell s rows.[r] cols.[c]).Text in shown <> "" && shown <> "–")
+            else s.Forecast.Model.Rows.[rows.[r]].Kind = Kind.Driver
+        if marked then ValueSome(Color.withAlpha 0.10f ui.Theme.Accent) else ValueNone
     Grid.viewMarked ui "grid" ("Forecast of " + s.Forecast.Model.Name) None ignore None mark
         { Frame = frame
           State = Grid.clamp frame s.Grid
-          Corner = ""
+          Corner = (if s.Variance then "vs budget" else "")
           Row = fun i -> rowLine s rows.[i]
           Col = fun i -> colLine s cols.[i]
           Cell = fun r c -> cell s rows.[r] cols.[c]
@@ -133,7 +145,7 @@ let private yearOf (s: Sheet) : int =
 
 let private valueOf (s: Sheet) (code: string) (col: int) : string =
     match s.Forecast.Codes.TryGetValue(code.ToLowerInvariant()) with
-    | true, r -> Forecast.show s.Forecast r col
+    | true, r -> shownAt s r col
     | _ -> "–"
 
 /// What a person wants to know first: a tile each, the name at the left and the number at the right, or under each other where there is room.
@@ -146,7 +158,7 @@ let private strip (ui: Ui<Msg>) (s: Sheet) (w: float32) : Scene * float32 =
     let tiles =
         [| for code in s.Pinned do
              match s.Forecast.Codes.TryGetValue(code.ToLowerInvariant()) with
-             | true, r -> yield rows.[r].Label + " " + label, rows.[r].Code
+             | true, r -> yield rows.[r].Label + " " + label + (if s.Variance then " vs budget" else ""), rows.[r].Code
              | _ -> () |]
         |> Array.truncate 8
     let stacked = w >= Shell.compactBelow
@@ -220,11 +232,16 @@ let private table (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
     let depth = depthOf s
     let depths, depthsW =
         segmented ui "depth" [ "Years", Years; "Quarters", Quarters; "Months", Months ] (fun d -> depth = Some d) (fun d -> ui.Send(SetDepth d))
+    let compare =
+        [ if s.Budget.IsSome then
+              Toolbar.item "variance" "Show the difference to the budget" (icon Lucide.scale) true (fun () -> ui.Send ToggleVariance) ]
     let folds =
         [ Toolbar.item "undo" "Undo" (icon Lucide.undo2) (not s.Past.IsEmpty) (fun () -> ui.Send Undo)
           Toolbar.item "redo" "Redo" (icon Lucide.redo2) (not s.Future.IsEmpty) (fun () -> ui.Send Redo)
           Toolbar.item "open-all" "Open every section" (icon Lucide.chevronsUpDown) true (fun () -> ui.Send(FoldAll false))
           Toolbar.item "fold-all" "Fold every section" (icon Lucide.chevronsDownUp) true (fun () -> ui.Send(FoldAll true)) ]
+    // on a phone the scenario keeps its width: the comparison stands beside the depths, which have room
+    let folds = if narrow then folds else folds @ compare
     let foldsW = Toolbar.width ui folds
     let names = s.Forecast.Model.Scenarios |> Array.map (fun sc -> sc.Name) |> List.ofArray
     let scenarios =
@@ -245,6 +262,9 @@ let private table (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
             shift pad gridY (grid ui s inner (max 0.0f (h - gridY - pad)))
             shift pad (pad + barsH) keys
             shift depthsX depthsY depths
+            (if narrow && not compare.IsEmpty then
+                 shift (w - pad - Toolbar.width ui compare) (depthsY + (th.ControlHeight - Toolbar.toolSize ui) * 0.5f) (Toolbar.view ui "compare" "Comparison" compare)
+             else Empty)
             shift (w - pad - foldsW) (pad + (th.ControlHeight - Toolbar.toolSize ui) * 0.5f) (Toolbar.view ui "folds" "Steps and sections" folds)
             // the list of the scenarios lies over what is below it
             shift pad pad scenarios ]
@@ -274,10 +294,10 @@ let private overview (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene 
     Group [ ground th.Background w h
             shift pad pad picks
             shift pad chartY
-                (Chart.view ui s.Hidden s.Pointer (fun at -> ui.Send(ChartPointer at)) (fun name -> ui.Send(ToggleSeries name)) (Charts.spec s.Forecast s.Cash s.Chart) inner chartH)
+                (Chart.view ui s.Hidden s.Pointer (fun at -> ui.Send(ChartPointer at)) (fun name -> ui.Send(ToggleSeries name)) (Charts.spec s.Forecast s.Budget s.Cash s.Chart) inner chartH)
             shift pad gridY
                 (Grid.view ui "key-values" "Key values by year"
-                    { Frame = frame; State = Grid.start; Corner = s.Forecast.Model.Scenarios.[s.Forecast.Scenario].Name
+                    { Frame = frame; State = Grid.start; Corner = (if s.Variance then "vs budget" else s.Forecast.Model.Scenarios.[s.Forecast.Scenario].Name)
                       Row = fun i -> { Label = fst keyRows.[i]; Level = 0; Group = false; Open = false }
                       Col = fun y -> { Label = l.Cols.[Layout.yearCol l y].Label; Level = 0; Group = false; Open = false }
                       Cell = fun r y -> { Text = valueOf s (snd keyRows.[r]) (Layout.yearCol l y); Muted = false; Left = false }
@@ -356,6 +376,8 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
                     button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
         | Config.Company, _ ->
             stack [ form (Config.companyFields m)
+                    button "approve" (if s.Budget.IsSome then "Approve again as the budget" else "Approve as the budget") Button.Primary ApproveBudget
+                    if s.Budget.IsSome then button "drop-budget" "Remove the budget" Button.Ghost DropBudget
                     button "download" "Download as a spreadsheet (CSV)" Button.Secondary Download
                     button "restart" "Start a new forecast" Button.Ghost Restart ]
         | Config.Scenarios, _ ->

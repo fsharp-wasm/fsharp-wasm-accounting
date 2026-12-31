@@ -94,7 +94,7 @@ let state =
             Expect.isTrue (sheet m).Shortfall.IsSome "its cash runs out"
         testCase "the charts read the quarters of the rows they name, one line of cash for every scenario" <| fun () ->
             let s = sheet (made "products")
-            let chart (choice: Charts.Choice) = Charts.spec s.Forecast s.Cash choice
+            let chart (choice: Charts.Choice) = Charts.spec s.Forecast s.Budget s.Cash choice
             Expect.equal (chart Charts.Result).Series.Length 3 "revenue, EBITDA, net income"
             Expect.equal (chart Charts.Result).Categories.Length 12 "a quarter each"
             Expect.equal (chart Charts.Scenarios).Series.Length s.Forecast.Model.Scenarios.Length "a line each"
@@ -194,13 +194,29 @@ let keeping =
         testCase "what is kept comes back: the model, the scenario and what stands on top" <| fun () ->
             let m = opened "service" |> send [ Scenario 1 ] |> setUpRow "Rent" |> send [ Commit("pin", "Yes") ]
             match Keep.decode (Keep.encode (sheet m)) with
-            | Ok(model, scenario, pinned) ->
-                let back = State.init 2027 |> send [ Restore(model, scenario, pinned) ]
+            | Ok kept ->
+                let back = State.init 2027 |> send [ Restore kept ]
                 Expect.equal (sheet back).Forecast.Model (sheet m).Forecast.Model "the model"
                 Expect.equal (sheet back).Forecast.Scenario 1 "the scenario"
                 Expect.equal (sheet back).Pinned (sheet m).Pinned "on top"
             | Error why -> failwith why
             Expect.isTrue (Result.isError (Keep.decode "{}")) "another document is refused"
+        testCase "an approved budget stays as it was while the forecast moves; the difference is by row and column; it is kept" <| fun () ->
+            let m = made "products" |> send [ ApproveBudget ]
+            let budget = (sheet m).Budget.Value
+            let moved = m |> setUpRow "Rent" |> send [ RowAction Config.Delete ]
+            Expect.isTrue (obj.ReferenceEquals((sheet moved).Budget.Value, budget)) "the budget is not touched"
+            let f = (sheet moved).Forecast
+            let year = Layout.yearCol f.Layout 0
+            let against (code: string) = Cells.against budget f f.Codes.[code] year
+            Expect.equal (against "revenue") (Some 0.0) "revenue is as budgeted"
+            Expect.equal (Cells.signed Display.Money 1234.0) "+1,234" "signed"
+            Expect.equal (Cells.signed Display.Percent 0.0) "–" "nothing"
+            match Keep.decode (Keep.encode (sheet moved)) with
+            | Ok kept -> Expect.equal (kept.Budget |> Option.map fst) (Some budget.Model) "kept"
+            | Error why -> failwith why
+            Expect.isTrue (sheet (send [ DropBudget ] moved)).Budget.IsNone "removed"
+            Expect.isTrue (sheet (send [ DropBudget; Undo ] moved)).Budget.IsSome "and that can be taken back"
         testCase "the start page leaves the forecast there; a new one can be taken back" <| fun () ->
             let m = made "products"
             let started = send [ Restart ] m

@@ -69,9 +69,19 @@ try {
   await tap(308, 218, 'setup');                                          // the gear of the opened cell
   check('the gear of a cell sets up its row', (await ex('onPage')) === 2, String(await ex('onPage')));
   await tap(140, 84, 'company');                                         // Set up > Company
-  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }).catch(() => null), tap(195, 473)]);
+  await tap(195, 473, 'approved');
+  check('the forecast is approved as the budget', (await ex('budget')) === 1);
+  await page.mouse.move(canvas.x + 195, canvas.y + 300);
+  await page.mouse.wheel(0, 2000);                                        // the rest of the page is below
+  await page.waitForTimeout(500);
+  if (shots) await page.screenshot({ path: `${shots}/forecast-company-end.png` });
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }).catch(() => null), tap(195, 450)]);
   const csv = download ? readFileSync(await download.path(), 'utf8') : '';
   check('the forecast downloads as a spreadsheet', /^Row,Name in formulas,/.test(csv) && /,Revenue,/.test(csv), csv.slice(0, 80));
+
+  await tap(48, bar);
+  await tap(360, 140, 'variance');
+  check('the table shows the difference to the budget', (await ex('comparing')) === 1);
 
   // what is written is kept by the browser: after a reload the forecast is there again, in its scenario
   await tap(48, bar);
@@ -80,7 +90,7 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.__module?.exports?.made, null, { timeout: 60000 });
   await page.waitForTimeout(1200);
-  check('and it is there again after a reload', (await ex('made')) === 1 && (await ex('scenario')) === 2, `${await ex('made')} ${await ex('scenario')}`);
+  check('and it is there again after a reload', (await ex('made')) === 1 && (await ex('scenario')) === 2 && (await ex('budget')) === 1, `${await ex('made')} ${await ex('scenario')}`);
   check('no error on the page', errors.length === 0, errors.join(' | '));
 } finally {
   await browser.close();

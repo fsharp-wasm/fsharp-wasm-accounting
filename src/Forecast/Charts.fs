@@ -30,18 +30,21 @@ let quarters (f: Forecast) (code: string) : float[] =
 /// The cash of every scenario by quarter, each from a book of its own.
 let cashByScenario (m: Model) : (string * float[])[] = [| for i in 0 .. m.Scenarios.Length - 1 -> m.Scenarios.[i].Name, quarters (Forecast.create m i) "Cash" |]
 
-let element (cash: (string * float[])[]) (choice: Choice) : Element =
+let element (cash: (string * float[])[]) (budget: bool) (choice: Choice) : Element =
+    let against (name: string) (code: string) = if budget then [ series name "line" ("budget:" + code) ] else []
     match choice with
-    | Result -> chart [ series "Revenue" "bar" "Revenue"; series "EBITDA" "line" "EBITDA"; series "Net income" "line" "NetIncome" ]
-    | Cash -> chart [ series "Cash" "area" "Cash"; series "Money owed by customers" "line" "Receivables" ]
+    | Result -> chart ([ series "Revenue" "bar" "Revenue"; series "EBITDA" "line" "EBITDA"; series "Net income" "line" "NetIncome" ] @ against "Budgeted revenue" "Revenue")
+    | Cash -> chart ([ series "Cash" "area" "Cash"; series "Money owed by customers" "line" "Receivables" ] @ against "Budgeted cash" "Cash")
     | Scenarios -> chart [ for i in 0 .. cash.Length - 1 -> series (fst cash.[i]) "line" ("cash:" + string i) ]
 
 /// The chart of a forecast as the toolkit draws it.
-let spec (f: Forecast) (cash: (string * float[])[]) (choice: Choice) : Spec =
+let spec (f: Forecast) (budget: Forecast option) (cash: (string * float[])[]) (choice: Choice) : Spec =
     let data (reference: string) : Atom[] option =
         if reference = "periods" then
             Some [| for q in 0 .. f.Layout.Quarters - 1 -> Text f.Layout.Cols.[Layout.quarterCol f.Layout q].Label |]
         elif reference.StartsWith "cash:" then
             Numbers.parseInt (reference.Substring 5) |> Option.filter (fun i -> i < cash.Length) |> Option.map (fun i -> snd cash.[i] |> Array.map Num)
+        elif reference.StartsWith "budget:" then
+            budget |> Option.map (fun b -> quarters b (reference.Substring 7) |> Array.map Num)
         else Some(quarters f reference |> Array.map Num)
-    fst (ChartElement.spec data (element cash choice))
+    fst (ChartElement.spec data (element cash budget.IsSome choice))

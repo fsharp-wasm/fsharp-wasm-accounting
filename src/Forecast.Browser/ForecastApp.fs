@@ -50,6 +50,13 @@ let start () : unit =
 let onLeave () : unit = page.Leave()
 
 /// How often the forecast was written to its store.
+[<CompiledName("budget")>]
+let budget () : int = match page.State.Sheet with Some s when s.Budget.IsSome -> 1 | _ -> 0
+
+/// Whether the table shows the differences to the budget.
+[<CompiledName("comparing")>]
+let comparing () : int = match page.State.Sheet with Some s when s.Variance -> 1 | _ -> 0
+
 [<CompiledName("writes")>]
 let writes () : int = page.Writes
 

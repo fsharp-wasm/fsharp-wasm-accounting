@@ -29,6 +29,19 @@ type Target =
       Writing: Cells.Writing option
       Buf: TextBuf }
 
+/// What a step back returns to.
+type Step =
+    { Model: FSharp.Wasm.Forecast.Model
+      Budget: Forecast option }
+
+/// What is kept of a sheet from one visit to the next.
+type Kept =
+    { Model: FSharp.Wasm.Forecast.Model
+      Scenario: int
+      Pinned: string list
+      /// The approved budget: the model and the scenario it was approved in
+      Budget: (FSharp.Wasm.Forecast.Model * int) option }
+
 type Sheet =
     { Forecast: Forecast
       /// Codes of the rows that are folded
@@ -46,8 +59,11 @@ type Sheet =
       /// Why what was typed was not taken
       Message: string
       /// The models before each change and the ones that were taken back: a model is a value, so a step is one
-      Past: FSharp.Wasm.Forecast.Model list
-      Future: FSharp.Wasm.Forecast.Model list
+      Past: Step list
+      Future: Step list
+      /// The approved budget the forecast is compared with, and whether the table shows the differences
+      Budget: Forecast option
+      Variance: bool
       Section: Config.Section
       /// The code of the row that is being set up
       Subject: string option
@@ -84,7 +100,10 @@ type Msg =
     | Create
     | Restart
     | Back
-    | Restore of model: FSharp.Wasm.Forecast.Model * scenario: int * pinned: string list
+    | Restore of Kept
+    | ApproveBudget
+    | DropBudget
+    | ToggleVariance
     | Notify of string
     | Show of Page
     | Drawer of bool
@@ -178,6 +197,8 @@ module State =
           Message = ""
           Past = []
           Future = []
+          Budget = None
+          Variance = false
           Section = Config.ThisRow
           Subject = None
           Form = Form.start
@@ -194,7 +215,7 @@ module State =
     let private create (compact: bool) (m: State) : State =
         let name = m.Setup.Name.Text.Trim()
         let made = sheetOf compact (Templates.make m.Setup.Template (if name = "" then "My company" else name) m.Setup.Year months) 0
-        let past = match m.Sheet with Some old -> old.Forecast.Model :: old.Past | None -> []
+        let past = match m.Sheet with Some old -> { Model = old.Forecast.Model; Budget = old.Budget } :: old.Past | None -> []
         { m with Sheet = Some { made with Past = past }; Starting = false }
 
     let private toggle (key: string) (set: Set<string>) : Set<string> = if Set.contains key set then Set.remove key set else Set.add key set
@@ -228,7 +249,7 @@ module State =
 
     /// A changed forecast taken as a step: what was before can be had again.
     let private taken (before: FSharp.Wasm.Forecast.Model) (next: Forecast) (s: Sheet) : Sheet =
-        checkedSheet { s with Forecast = next; Target = None; Message = ""; Refused = "", ""; Past = before :: List.truncate 99 s.Past; Future = [] }
+        checkedSheet { s with Forecast = next; Target = None; Message = ""; Refused = "", ""; Past = { Model = before; Budget = s.Budget } :: List.truncate 99 s.Past; Future = [] }
 
     let private apply (s: Sheet) : Sheet =
         match s.Target with
@@ -296,10 +317,21 @@ module State =
     let private step (back: bool) (s: Sheet) : Sheet =
         match (if back then s.Past else s.Future) with
         | [] -> s
-        | model :: rest ->
-            let now = s.Forecast.Model
-            let moved = { s with Forecast = Forecast.create model (min s.Forecast.Scenario (model.Scenarios.Length - 1)); Target = None; Message = ""; Refused = "", ""; Form = Form.start }
+        | to' :: rest ->
+            let now = { Model = s.Forecast.Model; Budget = s.Budget }
+            let scenario = min s.Forecast.Scenario (to'.Model.Scenarios.Length - 1)
+            let moved =
+                { s with
+                    Forecast = (if obj.ReferenceEquals(to'.Model, s.Forecast.Model) then s.Forecast else Forecast.create to'.Model scenario)
+                    Budget = to'.Budget; Variance = s.Variance && to'.Budget.IsSome
+                    Target = None; Message = ""; Refused = "", ""; Form = Form.start }
             checkedSheet (if back then { moved with Past = rest; Future = now :: s.Future } else { moved with Future = rest; Past = now :: s.Past })
+
+    /// The budget is another one (or none): a step that can be taken back.
+    let private budget (next: Forecast option) (s: Sheet) : Sheet =
+        { s with
+            Budget = next; Variance = s.Variance && next.IsSome
+            Past = { Model = s.Forecast.Model; Budget = s.Budget } :: List.truncate 99 s.Past; Future = [] }
 
     let private typing (change: TextBuf -> TextBuf) (s: Sheet) : Sheet =
         { s with Target = s.Target |> Option.map (fun t -> { t with Buf = change t.Buf }); Message = "" }
@@ -341,9 +373,13 @@ module State =
         | Create -> create compact m
         | Restart -> { m with Starting = true; Drawer = false }
         | Back -> { m with Starting = false }
-        | Restore(model, scenario, pinned) ->
-            let restored = sheetOf compact model scenario
-            { m with Sheet = Some { restored with Pinned = pinned }; Starting = false; Notice = "" }
+        | Restore kept ->
+            let restored = sheetOf compact kept.Model kept.Scenario
+            let approved = kept.Budget |> Option.map (fun (model, scenario) -> Forecast.create model scenario)
+            { m with Sheet = Some { restored with Pinned = kept.Pinned; Budget = approved }; Starting = false; Notice = "" }
+        | ApproveBudget -> m |> onSheet (fun s -> budget (Some(Forecast.create s.Forecast.Model s.Forecast.Scenario)) s)
+        | DropBudget -> m |> onSheet (budget None)
+        | ToggleVariance -> m |> onSheet (fun s -> { s with Variance = not s.Variance && s.Budget.IsSome })
         | Notify text -> { m with Notice = text }
         | Show page -> { onSheet (fun s -> { s with Page = page; ScenarioOpen = false; Form = Form.start; Refused = "", "" }) m with Drawer = false }
         | Drawer isOpen -> { m with Drawer = isOpen }
