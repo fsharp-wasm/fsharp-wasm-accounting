@@ -91,7 +91,9 @@ let state =
         testCase "another scenario has other numbers, and finds its own cash shortfall" <| fun () ->
             let m = send [ Scenario 2 ] (made "products")
             Expect.equal (sheet m).Forecast.Scenario 2 "slow customers"
-            Expect.isTrue (sheet m).Shortfall.IsSome "its cash runs out"
+            let short = (sheet m).Shortfall.Value
+            Expect.equal short.First "Jun 2027" "its cash runs out"
+            Expect.isTrue (short.Need > 0.0) "and says how much is missing"
         testCase "the charts read the quarters of the rows they name, one line of cash for every scenario" <| fun () ->
             let s = sheet (made "products")
             let chart (choice: Charts.Choice) = Charts.spec s.Forecast s.Budget s.Cash choice
@@ -103,7 +105,7 @@ let state =
             Expect.equal (sheet m).Forecast.Model.Name "Acme Trading" "one line"
         testCase "every page draws on a phone and on a desk" <| fun () ->
             for size in [ Vec2.create 390.0f 600.0f; Vec2.create 1280.0f 800.0f ] do
-                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun _ _ -> ())
+                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun () -> 0.0) (fun _ _ -> ())
                 app.Build(0.0f, size) |> ignore
                 app.Dispatch Create
                 for page in [ Table; Overview; Checks ] do
@@ -162,7 +164,7 @@ let configuring =
             Expect.equal (sheet (send [ DeleteScenario ] m)).Forecast.Model.Scenarios.Length count "not the base"
         testCase "every section of the set-up draws, on a phone and on a desk" <| fun () ->
             for size in [ Vec2.create 390.0f 600.0f; Vec2.create 1280.0f 800.0f ] do
-                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun _ _ -> ())
+                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun () -> 0.0) (fun _ _ -> ())
                 app.Build(0.0f, size) |> ignore
                 app.Dispatch Create
                 app.Dispatch(Show SetUp)
@@ -178,7 +180,7 @@ let keeping =
     testList "Keeping the forecast" [
         testCase "the download is every row by every month, quarter and year, in numbers; a name that reads as a formula stays a text" <| fun () ->
             let saved = ResizeArray<string * string>()
-            let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun name text -> saved.Add((name, text)))
+            let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun () -> 0.0) (fun name text -> saved.Add((name, text)))
             app.Dispatch Create
             app.Dispatch(Configure "Rent")
             app.Dispatch(Commit("label", "=1+1"))
@@ -201,22 +203,36 @@ let keeping =
                 Expect.equal (sheet back).Pinned (sheet m).Pinned "on top"
             | Error why -> failwith why
             Expect.isTrue (Result.isError (Keep.decode "{}")) "another document is refused"
-        testCase "an approved budget stays as it was while the forecast moves; the difference is by row and column; it is kept" <| fun () ->
-            let m = made "products" |> send [ ApproveBudget ]
-            let budget = (sheet m).Budget.Value
-            let moved = m |> setUpRow "Rent" |> send [ RowAction Config.Delete ]
-            Expect.isTrue (obj.ReferenceEquals((sheet moved).Budget.Value, budget)) "the budget is not touched"
-            let f = (sheet moved).Forecast
-            let year = Layout.yearCol f.Layout 0
-            let against (code: string) = Cells.against budget f f.Codes.[code] year
-            Expect.equal (against "revenue") (Some 0.0) "revenue is as budgeted"
+        testCase "a draft is reviewed and approved; then nothing is changed until it is returned, and the forecast is compared with the budget" <| fun () ->
+            let move (m: Cycle.Move) = Advance { Move = m; At = 1798675200000.0; Scenario = "Base" }
+            let draft = made "products"
+            Expect.isTrue (send [ move Cycle.Approve ] draft |> sheet).Budget.IsNone "a draft is not approved"
+            let approved = draft |> send [ move Cycle.Submit; move Cycle.Approve ]
+            let budget = (sheet approved).Budget.Value
+            Expect.equal (Cycle.stage (sheet approved).Journal) Cycle.Approved "approved"
+            let tried = approved |> setUpRow "Rent" |> send [ RowAction Config.Delete ]
+            Expect.equal (sheet tried).Forecast.Model (sheet approved).Forecast.Model "locked"
+            Expect.isTrue (snd (sheet tried).Refused <> "") "and says why"
+            let mine = draft |> send [ Commit("approver", "Yes") ]
+            let notMine = { mine with Sheet = Some { (sheet mine) with Approver = false } } |> send [ move Cycle.Submit; move Cycle.Approve ]
+            Expect.equal (Cycle.stage (sheet notMine).Journal) Cycle.InReview "only an approver approves"
+            let back = approved |> send [ move Cycle.Return ] |> setUpRow "Rent" |> send [ RowAction Config.Delete ]
+            Expect.isTrue (obj.ReferenceEquals((sheet back).Budget.Value, budget)) "the budget stays as approved"
+            let f = (sheet back).Forecast
+            Expect.equal (Cells.against budget f f.Codes.["revenue"] (Layout.yearCol f.Layout 0)) (Some 0.0) "revenue is as budgeted"
             Expect.equal (Cells.signed Display.Money 1234.0) "+1,234" "signed"
             Expect.equal (Cells.signed Display.Percent 0.0) "–" "nothing"
-            match Keep.decode (Keep.encode (sheet moved)) with
-            | Ok kept -> Expect.equal (kept.Budget |> Option.map fst) (Some budget.Model) "kept"
+            Expect.equal (sheet (send [ Undo; Undo ] back)).Journal (sheet back).Journal "a step back does not undo a decision"
+            match Keep.decode (Keep.encode (sheet back)) with
+            | Ok kept ->
+                Expect.equal (kept.Budget |> Option.map fst) (Some budget.Model) "the budget is kept"
+                Expect.equal (kept.Journal |> List.map (fun e -> e.Move)) [ Cycle.Submit; Cycle.Approve; Cycle.Return ] "and the moves"
             | Error why -> failwith why
-            Expect.isTrue (sheet (send [ DropBudget ] moved)).Budget.IsNone "removed"
-            Expect.isTrue (sheet (send [ DropBudget; Undo ] moved)).Budget.IsSome "and that can be taken back"
+        testCase "the year of the key values is chosen in the settings, and kept" <| fun () ->
+            let m = made "products" |> send [ Show SetUp; SetSection Config.Company; Commit("period", "2029") ]
+            Expect.equal (sheet m).Period (Some 2) "the third year"
+            Expect.equal (Keep.decode (Keep.encode (sheet m)) |> Result.map (fun k -> k.Period)) (Ok(Some 2)) "kept"
+            Expect.isTrue (sheet (send [ Commit("period", "The chosen cell's year") ] m)).Period.IsNone "follows the cell again"
         testCase "the start page leaves the forecast there; a new one can be taken back" <| fun () ->
             let m = made "products"
             let started = send [ Restart ] m

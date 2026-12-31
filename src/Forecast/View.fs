@@ -8,6 +8,7 @@ open FSharp.Graphics.Scene
 open FSharp.Graphics.SceneDsl
 open FSharp.Gui
 open FSharp.Wasm.Forecast
+open FSharp.Wasm.Data
 open FSharp.Wasm.Icons
 
 /// The platform's theme; on a phone everything is made for a finger.
@@ -134,11 +135,12 @@ let private grid (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
           OnToggleCol = fun i -> ui.Send(ToggleCol i)
           OnOpen = fun r c -> ui.Send(OpenCell(r, c)) }
 
-/// The year the selected column is in, else the first.
+/// The year the key values stand for: the one chosen in the settings, else the one of the selected column, else the first.
 let private yearOf (s: Sheet) : int =
     let cols = State.cols s
-    match s.Grid.Selected with
-    | Some(_, c) when c < cols.Length ->
+    match s.Period, s.Grid.Selected with
+    | Some y, _ -> min y (s.Forecast.Layout.Years - 1)
+    | None, Some(_, c) when c < cols.Length ->
         let col = s.Forecast.Layout.Cols.[cols.[c]]
         if col.First = 0 then 0 else (col.First - 1) / 12
     | _ -> 0
@@ -209,7 +211,9 @@ let private editBar (ui: Ui<Msg>) (s: Sheet) (t: Target) (w: float32) : Scene * 
         let bar (y: float32) = shift (w - toolsW) y (Toolbar.view ui "cell-tools" "The cell" tools)
         match t.Writing with
         // a sum has nothing to write: what it is, on one line
-        | None -> Group [ shift 0.0f ((Toolbar.toolSize ui - small * 1.2f) * 0.5f) (line th.TextMuted (Cells.title s.Forecast r None)); bar 0.0f ], Toolbar.toolSize ui
+        | None ->
+            let title = if Cycle.locked s.Journal then s.Forecast.Model.Rows.[r].Label + ": locked" else Cells.title s.Forecast r None
+            Group [ shift 0.0f ((Toolbar.toolSize ui - small * 1.2f) * 0.5f) (line th.TextMuted title); bar 0.0f ], Toolbar.toolSize ui
         | Some _ ->
             Group [ line th.TextMuted (Cells.title s.Forecast r t.Writing)
                     shift 0.0f 22.0f field
@@ -303,25 +307,75 @@ let private overview (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene 
                       Cell = fun r y -> { Text = valueOf s (snd keyRows.[r]) (Layout.yearCol l y); Muted = false; Left = false }
                       OnState = ignore; OnToggleRow = ignore; OnToggleCol = ignore; OnOpen = fun _ _ -> () }) ]
 
-let private checks (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
+// ---- parts under each other -----------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/// Each part below the one before, as high as it is drawn.
+let private stacked (ui: Ui<Msg>) (parts: Scene list) : Scene =
+    let placed, _ =
+        parts
+        |> List.fold (fun (placed, y) part ->
+            let at = shift 0.0f y part
+            let _, size = Ui.normalize ui part
+            at :: placed, y + size.Y + 10.0f) ([], 0.0f)
+    Group(List.rev placed)
+
+let private wideButton (ui: Ui<Msg>) (width: float32) (id: string) (label: string) (variant: Button.Variant) (msg: Msg) : Scene =
+    Button.view ui id { Button.make label (fun () -> ui.Send msg) with Variant = variant; Width = ValueSome width }
+
+/// The day of a moment, as it is written in books.
+let private day (ms: float) : string =
+    let y, m, d = Dates.civil (int (floor (ms / 86_400_000.0)))
+    let two (n: int) = (if n < 10 then "0" else "") + string n
+    string y + "-" + two m + "-" + two d
+
+let private moved (move: Cycle.Move) : string =
+    match move with
+    | Cycle.Submit -> "Sent for review"
+    | Cycle.Approve -> "Approved"
+    | Cycle.Return -> "Returned to draft"
+
+/// Where the budget stands, what may be done with it, whether it is fit to be approved, and what was done.
+let private budget (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
     let th = ui.Theme
     let pad = 16.0f
-    let inner = w - 2.0f * pad
-    let line (y: float32) (color: Color) (message: string) = shift pad y (text ui th.FontSize color (Ui.ellipsis ui th.FontSize inner message))
-    let shown = min s.Problems.Length (max 0 (int ((h - 120.0f) / 28.0f)))
-    let cash, cashColor =
-        match s.Shortfall with
-        | Some month -> "Cash runs out in " + month + ".", th.Danger
-        | None -> "Cash stays above zero.", th.Success
+    let inner = min 560.0f (w - 2.0f * pad)
+    let line (color: Color) (message: string) = text ui th.FontSize color (Ui.ellipsis ui th.FontSize inner message)
+    let stands =
+        match Cycle.stage s.Journal with
+        | Cycle.Draft -> "Draft. Send it for review when it is ready."
+        | Cycle.InReview -> "In review: locked until it is decided."
+        | Cycle.Approved -> "Approved: this is the budget, locked."
+    let button (move: Cycle.Move) =
+        let id, label, variant =
+            match move with
+            | Cycle.Submit -> "submit", "Send for review", Button.Primary
+            | Cycle.Approve -> "approve", "Approve as the budget", Button.Primary
+            | Cycle.Return -> "return", "Return to draft", Button.Secondary
+        wideButton ui inner id label variant (Request move)
+    let checks =
+        [ match s.Shortfall with
+          | Some short ->
+              yield line th.Danger ("Cash runs out in " + short.First + ".")
+              // what it takes: the money that is missing at the worst
+              yield line th.Text (Forecast.format Display.Money short.Need + " of funding is needed; lowest in " + short.Lowest + ".")
+          | None -> yield line th.Success "Cash stays above zero."
+          if s.Problems.Length = 0 then yield line th.Success "The balance sheet balances."
+          else
+              yield line th.Danger (string s.Problems.Length + " cells to look at")
+              for i in 0 .. min 5 s.Problems.Length - 1 do yield line th.Text s.Problems.[i].Text ]
+    let events = FSharp.Wasm.Persist.Journal.toArray s.Journal
+    let history =
+        [ for i in events.Length - 1 .. -1 .. max 0 (events.Length - 5) do
+              let e = events.[i]
+              yield line th.TextMuted (day e.At + "  " + moved e.Move + " (" + e.Scenario + ")") ]
     Group [ ground th.Background w h
-            line pad cashColor cash
-            if s.Problems.Length = 0 then
-                line (pad + 28.0f) th.Success "The balance sheet balances in every column."
-                line (pad + 56.0f) th.TextMuted "No cell has an error."
-            else
-                line (pad + 28.0f) th.Danger (string s.Problems.Length + " cells to look at")
-                for i in 0 .. shown - 1 do
-                    line (pad + 64.0f + float32 i * 28.0f) th.Text s.Problems.[i].Text ]
+            shift pad pad
+                (stacked ui
+                    [ yield line th.Text stands
+                      yield! List.map button (Cycle.moves s.Approver s.Journal)
+                      if s.Message <> "" then yield line th.Danger s.Message
+                      yield! checks
+                      yield! history ]) ]
 
 // ---- set up ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -339,7 +393,6 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
     let inner = min 560.0f (w - 2.0f * pad)
     // the content of the page leaves room for the bar of its scroll view
     let width = inner - 12.0f
-    let m = s.Forecast.Model
     let sections, _ =
         segmented ui "section" [ "Row", Config.ThisRow; "Company", Config.Company; "Scenarios", Config.Scenarios ] (fun v -> v = s.Section) (fun v -> ui.Send(SetSection v))
     let refusedAt, why = s.Refused
@@ -350,40 +403,28 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
               OnState = fun state -> ui.Send(FormState state)
               OnCommit = fun field value -> ui.Send(Commit(field, value))
               OnPick = ignore }
-    let button (id: string) (text: string) (variant: Button.Variant) (msg: Msg) =
-        Button.view ui id { Button.make text (fun () -> ui.Send msg) with Variant = variant; Width = ValueSome width }
+    let button = wideButton ui width
     let line (color: Color) (message: string) = text ui th.FontSize color (Ui.ellipsis ui th.FontSize inner message)
     // above the fields: what a button of this section did not do
     let top = if refusedAt = "" && why <> "" then 26.0f else 0.0f
-    // parts under each other, each as high as it is drawn
-    let stack (parts: Scene list) : Scene =
-        let placed, _ =
-            parts
-            |> List.fold (fun (placed, y) part ->
-                let at = shift 0.0f y part
-                let _, size = Ui.normalize ui part
-                at :: placed, y + size.Y + 10.0f) ([], 0.0f)
-        Group(List.rev placed)
     let content : Scene =
         match s.Section, State.subject s with
-        | Config.ThisRow, Some r ->
-            stack [ form (Config.rowFields m r (List.contains m.Rows.[r].Code s.Pinned))
-                    Toolbar.view ui "row-tools" "Place in the outline" (rowTools ui)
-                    button "row-add" "Add a row below" Button.Secondary (RowAction Config.AddRow)
-                    button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
+        | Config.ThisRow, Some _ ->
+            stacked ui [ form (State.fields s)
+                         Toolbar.view ui "row-tools" "Place in the outline" (rowTools ui)
+                         button "row-add" "Add a row below" Button.Secondary (RowAction Config.AddRow)
+                         button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
         | Config.ThisRow, None ->
-            stack [ line th.TextMuted "Tap a cell in the table, then the gear."
-                    button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
+            stacked ui [ line th.TextMuted "Tap a cell in the table, then the gear."
+                         button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
         | Config.Company, _ ->
-            stack [ form (Config.companyFields m)
-                    button "approve" (if s.Budget.IsSome then "Approve again as the budget" else "Approve as the budget") Button.Primary ApproveBudget
-                    if s.Budget.IsSome then button "drop-budget" "Remove the budget" Button.Ghost DropBudget
-                    button "download" "Download as a spreadsheet (CSV)" Button.Secondary Download
-                    button "restart" "Start a new forecast" Button.Ghost Restart ]
+            stacked ui [ form (State.fields s)
+                         button "download" "Download as a spreadsheet (CSV)" Button.Secondary Download
+                         button "restart" "Start a new forecast" Button.Ghost Restart ]
         | Config.Scenarios, _ ->
-            stack [ form (Config.scenarioFields m s.Forecast.Scenario)
-                    button "scenario-copy" "Copy as a new scenario" Button.Secondary CopyScenario
-                    if s.Forecast.Scenario > 0 then button "scenario-delete" "Delete this scenario" Button.Danger DeleteScenario ]
+            stacked ui [ form (State.fields s)
+                         button "scenario-copy" "Copy as a new scenario" Button.Secondary CopyScenario
+                         if s.Forecast.Scenario > 0 then button "scenario-delete" "Delete this scenario" Button.Danger DeleteScenario ]
     let bodyY = pad + th.ControlHeight + 12.0f
     Group [ ground th.Background w h
             shift pad pad sections
@@ -396,7 +437,7 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
 // ---- the whole -------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 let private pages : (string * string * Icon) list =
-    [ "table", "Table", Lucide.layoutDashboard; "values", "Overview", Lucide.chartLine; "setup", "Set up", Lucide.settings; "checks", "Checks", Lucide.listChecks ]
+    [ "table", "Table", Lucide.layoutDashboard; "values", "Overview", Lucide.chartLine; "setup", "Set up", Lucide.settings; "checks", "Budget", Lucide.listChecks ]
 
 let private navId (p: Page) : string =
     match p with
@@ -416,8 +457,13 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
     let chip : Shell.Chip =
         match s.Shortfall with
         | _ when count > 0 -> { Text = string count + " problems"; Tone = Shell.Alert }
-        | Some month -> { Text = (if Shell.isCompact window then "Cash out " else "Cash runs out ") + month; Tone = Shell.Warn }
+        | Some short -> { Text = (if Shell.isCompact window then "Cash out " else "Cash runs out ") + short.First; Tone = Shell.Warn }
         | None -> { Text = (if Shell.isCompact window then "Balances" else "Balance sheet balances"); Tone = Shell.Good }
+    let title =
+        match Cycle.stage s.Journal with
+        | Cycle.Draft -> "Forecast"
+        | Cycle.InReview -> "In review"
+        | Cycle.Approved -> "Approved"
     let select (id: string) =
         ui.Send(
             match id with
@@ -426,7 +472,7 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
             | "setup" -> Show SetUp
             | _ -> Show Table)
     let frame =
-        { Shell.make "Forecast" items (navId s.Page) select with
+        { Shell.make title items (navId s.Page) select with
             Subtitle = s.Forecast.Model.Name
             Header = [ chip ]
             TabBar = true
@@ -440,7 +486,7 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
         | Table -> table ui s area.W area.H
         | Overview -> overview ui s area.W area.H
         | SetUp -> setUp ui s area.W area.H
-        | Checks -> checks ui s area.W area.H
+        | Checks -> budget ui s area.W area.H
     Shell.view ui "shell" frame window page
 
 let view (ui: Ui<Msg>) (window: Vec2) (m: State) : Scene =
