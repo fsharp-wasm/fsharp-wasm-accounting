@@ -95,3 +95,21 @@ let write (f: Forecast) (r: int) (w: Writing) (typed: string) : Result<Forecast,
         if typed.Trim() = "" then Error "A row needs a formula."
         else tried f r { row with Formula = typed.Trim() }
     | Opening -> tried f r { row with Opening = typed.Trim() }
+
+/// How far a cell is from the approved budget: the same row (by its name in formulas) in the column of the same time.  None where the budget has no such row or column.
+let against (budget: Forecast) (f: Forecast) (r: int) (c: int) : float option =
+    let col = f.Layout.Cols.[c]
+    let there = budget.Layout.Cols |> Array.tryFindIndex (fun b -> b.Span = col.Span && b.Label = col.Label)
+    match budget.Codes.TryGetValue(f.Model.Rows.[r].Code.ToLowerInvariant()), there with
+    | (true, br), Some bc ->
+        match Forecast.value f r c, Forecast.value budget br bc with
+        | FSharp.Wasm.Formula.Number now, FSharp.Wasm.Formula.Number then' -> Some(now - then')
+        | _ -> None
+    | _ -> None
+
+/// A difference as the row shows its numbers, with its sign; "–" where it would show as nothing.
+let signed (display: Display) (x: float) : string =
+    let shown = Forecast.format display x
+    if shown |> Seq.forall (fun ch -> ch = '0' || ch = '.' || ch = '%' || ch = '-' || ch = '–') then "–"
+    elif x > 0.0 then "+" + shown
+    else shown
