@@ -71,7 +71,13 @@ let private start (ui: Ui<Msg>) (window: Vec2) (m: State) : Scene =
                         shift 0.0f 360.0f less
                         shift 80.0f (360.0f + (th.ControlHeight - th.FontSize * 1.2f) * 0.5f) (text ui (th.FontSize + 2.0f) th.Text (string s.Year))
                         shift 136.0f 360.0f more
-                        shift 0.0f 428.0f create ]) ]
+                        shift 0.0f 428.0f create
+                        match m.Sheet with
+                        | Some sheet ->
+                            shift 0.0f (438.0f + th.ControlHeight)
+                                (Button.view ui "back" { Button.make ("Back to " + sheet.Forecast.Model.Name) (fun () -> ui.Send Back) with Variant = Button.Ghost; Width = ValueSome w })
+                        | None -> Empty
+                        if m.Notice <> "" then shift 0.0f -26.0f (text ui th.FontSize th.Danger (Ui.ellipsis ui th.FontSize w m.Notice)) ]) ]
 
 // ---- the table ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -136,7 +142,13 @@ let private strip (ui: Ui<Msg>) (s: Sheet) (w: float32) : Scene * float32 =
     let year = yearOf s
     let col = Layout.yearCol s.Forecast.Layout year
     let label = s.Forecast.Layout.Cols.[col].Label
-    let tiles = [| "Revenue " + label, "Revenue"; "EBITDA margin", "EBITDAMargin"; "Net income", "NetIncome"; "Cash at year end", "Cash" |]
+    let rows = s.Forecast.Model.Rows
+    let tiles =
+        [| for code in s.Pinned do
+             match s.Forecast.Codes.TryGetValue(code.ToLowerInvariant()) with
+             | true, r -> yield rows.[r].Label + " " + label, rows.[r].Code
+             | _ -> () |]
+        |> Array.truncate 8
     let stacked = w >= Shell.compactBelow
     let across = if stacked then 4 else 2
     let gap = 6.0f
@@ -159,7 +171,7 @@ let private strip (ui: Ui<Msg>) (s: Sheet) (w: float32) : Scene * float32 =
             (Semantic(Semantics.create ("key/" + code) Role.StaticText (title + ": " + shown),
                       Group (rectangle { bounds 0.0f 0.0f tw h; radius th.Radius; fill th.Surface; stroke th.Border 1.0f } :: inside)))
     let lines = (tiles.Length + across - 1) / across
-    Group [ for i in 0 .. tiles.Length - 1 -> tile i ], float32 lines * h + float32 (lines - 1) * gap
+    Group [ for i in 0 .. tiles.Length - 1 -> tile i ], max 0.0f (float32 lines * h + float32 (lines - 1) * gap)
 
 /// The opened cell: what it is, a field to write it in, and why it was not taken.  It stands where the key values stand, so that the table stays where it is.
 let private editBar (ui: Ui<Msg>) (s: Sheet) (t: Target) (w: float32) : Scene * float32 =
@@ -170,10 +182,11 @@ let private editBar (ui: Ui<Msg>) (s: Sheet) (t: Target) (w: float32) : Scene * 
         let small = th.FontSize - 2.0f
         let line (color: Color) (message: string) = text ui small color (Ui.ellipsis ui small w message)
         let close = Toolbar.item "cancel" "Close" (icon Lucide.x) true (fun () -> ui.Send Cancel)
+        let setUp = Toolbar.item "configure" "Set up this row" (icon Lucide.settings) true (fun () -> ui.Send(Configure t.Code))
         let tools =
             match t.Writing with
-            | Some _ -> [ Toolbar.item "apply" "Set" (icon Lucide.check) true (fun () -> ui.Send Apply); close ]
-            | None -> [ close ]
+            | Some _ -> [ Toolbar.item "apply" "Set" (icon Lucide.check) true (fun () -> ui.Send Apply); setUp; close ]
+            | None -> [ setUp; close ]
         let toolsW = Toolbar.width ui tools
         let field =
             match t.Writing with
@@ -242,16 +255,27 @@ let private keyRows : (string * string)[] =
     [| "Revenue", "Revenue"; "Gross margin", "GrossMargin"; "EBITDA", "EBITDA"; "EBITDA margin", "EBITDAMargin"
        "Net income", "NetIncome"; "Net margin", "NetMargin"; "Cash, year end", "Cash"; "Loan, year end", "Loan" |]
 
-let private values (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
+/// A chart of the quarters, and under it the key values by year.
+let private overview (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
+    let th = ui.Theme
     let l = s.Forecast.Layout
     let compact = w < Shell.compactBelow
     let pad = if compact then 8.0f else 16.0f
-    let header = if compact then min 160.0f (w * 0.42f) else 240.0f
+    let inner = w - 2.0f * pad
+    let header = if compact then min 160.0f (w * 0.44f) else 240.0f
     let metrics : Grid.Metrics =
-        { RowHeight = 44.0f; HeaderHeight = 40.0f; ColWidth = max 84.0f (min 160.0f ((w - 2.0f * pad - header) / float32 l.Years)); HeaderWidth = header }
-    let frame : Grid.Frame = { Rows = keyRows.Length; Cols = l.Years; Width = w - 2.0f * pad; Height = h - 2.0f * pad; Metrics = metrics }
-    Group [ ground ui.Theme.Background w h
-            shift pad pad
+        { RowHeight = 40.0f; HeaderHeight = 36.0f; ColWidth = max 84.0f (min 160.0f ((inner - header) / float32 l.Years)); HeaderWidth = header }
+    let picks, _ = segmented ui "chart" Charts.choices (fun c -> c = s.Chart) (fun c -> ui.Send(PickChart c))
+    let chartY = pad + th.ControlHeight + 8.0f
+    // the chart has the larger half of a phone, and a bit more on a desk
+    let chartH = max 180.0f ((h - chartY) * (if compact then 0.52f else 0.6f))
+    let gridY = chartY + chartH + 8.0f
+    let frame : Grid.Frame = { Rows = keyRows.Length; Cols = l.Years; Width = inner; Height = max 0.0f (h - gridY - pad); Metrics = metrics }
+    Group [ ground th.Background w h
+            shift pad pad picks
+            shift pad chartY
+                (Chart.view ui s.Hidden s.Pointer (fun at -> ui.Send(ChartPointer at)) (fun name -> ui.Send(ToggleSeries name)) (Charts.spec s.Forecast s.Cash s.Chart) inner chartH)
+            shift pad gridY
                 (Grid.view ui "key-values" "Key values by year"
                     { Frame = frame; State = Grid.start; Corner = s.Forecast.Model.Scenarios.[s.Forecast.Scenario].Name
                       Row = fun i -> { Label = fst keyRows.[i]; Level = 0; Group = false; Open = false }
@@ -279,15 +303,84 @@ let private checks (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
                 for i in 0 .. shown - 1 do
                     line (pad + 64.0f + float32 i * 28.0f) th.Text s.Problems.[i].Text ]
 
+// ---- set up ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+let private rowTools (ui: Ui<Msg>) : Toolbar.Entry list =
+    let item (id: string) (name: string) (glyph: Icon) (action: Config.RowAction) = Toolbar.item id name (icon glyph) true (fun () -> ui.Send(RowAction action))
+    [ item "row-up" "Move up" Lucide.arrowUp Config.MoveUp
+      item "row-down" "Move down" Lucide.arrowDown Config.MoveDown
+      item "row-out" "Move out" Lucide.indentDecrease Config.Outdent
+      item "row-in" "Move in" Lucide.indentIncrease Config.Indent
+      item "row-delete" "Delete this row" Lucide.trash2 Config.Delete ]
+
+let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
+    let th = ui.Theme
+    let pad = if w < Shell.compactBelow then 12.0f else 24.0f
+    let inner = min 560.0f (w - 2.0f * pad)
+    // the content of the page leaves room for the bar of its scroll view
+    let width = inner - 12.0f
+    let m = s.Forecast.Model
+    let sections, _ =
+        segmented ui "section" [ "Row", Config.ThisRow; "Company", Config.Company; "Scenarios", Config.Scenarios ] (fun v -> v = s.Section) (fun v -> ui.Send(SetSection v))
+    let refusedAt, why = s.Refused
+    let form (fields: Form.Field list) =
+        Form.view ui "setup"
+            { Fields = fields |> List.map (fun f -> if f.Id = refusedAt then { f with Error = why } else f)
+              State = s.Form; Width = width
+              OnState = fun state -> ui.Send(FormState state)
+              OnCommit = fun field value -> ui.Send(Commit(field, value))
+              OnPick = ignore }
+    let button (id: string) (text: string) (variant: Button.Variant) (msg: Msg) =
+        Button.view ui id { Button.make text (fun () -> ui.Send msg) with Variant = variant; Width = ValueSome width }
+    let line (color: Color) (message: string) = text ui th.FontSize color (Ui.ellipsis ui th.FontSize inner message)
+    // above the fields: what a button of this section did not do
+    let top = if refusedAt = "" && why <> "" then 26.0f else 0.0f
+    // parts under each other, each as high as it is drawn
+    let stack (parts: Scene list) : Scene =
+        let placed, _ =
+            parts
+            |> List.fold (fun (placed, y) part ->
+                let at = shift 0.0f y part
+                let _, size = Ui.normalize ui part
+                at :: placed, y + size.Y + 10.0f) ([], 0.0f)
+        Group(List.rev placed)
+    let content : Scene =
+        match s.Section, State.subject s with
+        | Config.ThisRow, Some r ->
+            stack [ form (Config.rowFields m r (List.contains m.Rows.[r].Code s.Pinned))
+                    Toolbar.view ui "row-tools" "Place in the outline" (rowTools ui)
+                    button "row-add" "Add a row below" Button.Secondary (RowAction Config.AddRow)
+                    button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
+        | Config.ThisRow, None ->
+            stack [ line th.TextMuted "Tap a cell in the table, then the gear."
+                    button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
+        | Config.Company, _ ->
+            stack [ form (Config.companyFields m)
+                    button "download" "Download as a spreadsheet (CSV)" Button.Secondary Download
+                    button "restart" "Start a new forecast" Button.Ghost Restart ]
+        | Config.Scenarios, _ ->
+            stack [ form (Config.scenarioFields m s.Forecast.Scenario)
+                    button "scenario-copy" "Copy as a new scenario" Button.Secondary CopyScenario
+                    if s.Forecast.Scenario > 0 then button "scenario-delete" "Delete this scenario" Button.Danger DeleteScenario ]
+    let bodyY = pad + th.ControlHeight + 12.0f
+    Group [ ground th.Background w h
+            shift pad pad sections
+            if top > 0.0f then shift pad bodyY (line th.Danger why)
+            shift pad (bodyY + top)
+                (ScrollView.viewNamed ui "setup-scroll" "Settings"
+                    { Width = inner; Height = max 0.0f (h - bodyY - top - 4.0f); Offset = s.SetupOffset; OnScroll = fun o -> ui.Send(SetupScrolled o) }
+                    content) ]
+
 // ---- the whole -------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 let private pages : (string * string * Icon) list =
-    [ "table", "Table", Lucide.layoutDashboard; "values", "Key values", Lucide.chartLine; "checks", "Checks", Lucide.listChecks; "new", "New", Lucide.plus ]
+    [ "table", "Table", Lucide.layoutDashboard; "values", "Overview", Lucide.chartLine; "setup", "Set up", Lucide.settings; "checks", "Checks", Lucide.listChecks ]
 
 let private navId (p: Page) : string =
     match p with
     | Table -> "table"
-    | Values -> "values"
+    | Overview -> "values"
+    | SetUp -> "setup"
     | Checks -> "checks"
 
 let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
@@ -306,36 +399,40 @@ let private shell (ui: Ui<Msg>) (window: Vec2) (m: State) (s: Sheet) : Scene =
     let select (id: string) =
         ui.Send(
             match id with
-            | "values" -> Show Values
+            | "values" -> Show Overview
             | "checks" -> Show Checks
-            | "new" -> Restart
+            | "setup" -> Show SetUp
             | _ -> Show Table)
     let frame =
         { Shell.make "Forecast" items (navId s.Page) select with
             Subtitle = s.Forecast.Model.Name
             Header = [ chip ]
             TabBar = true
+            Banner = (if m.Notice = "" then Empty else shift 16.0f 6.0f (text ui th.FontSize th.Danger (Ui.ellipsis ui th.FontSize (window.X - 32.0f) m.Notice)))
+            BannerHeight = (if m.Notice = "" then 0.0f else 30.0f)
             DrawerOpen = m.Drawer
             OnDrawer = fun o -> ui.Send(Drawer o) }
     let area = Shell.content frame window
     let page =
         match s.Page with
         | Table -> table ui s area.W area.H
-        | Values -> values ui s area.W area.H
+        | Overview -> overview ui s area.W area.H
+        | SetUp -> setUp ui s area.W area.H
         | Checks -> checks ui s area.W area.H
     Shell.view ui "shell" frame window page
 
 let view (ui: Ui<Msg>) (window: Vec2) (m: State) : Scene =
     let body =
         match m.Sheet with
-        | Some s -> shell ui window m s
-        | None -> start ui window m
+        | Some s when not m.Starting -> shell ui window m s
+        | _ -> start ui window m
     Ui.rootText ui (fun k -> ui.Send(Key(k, (ui.State.Shift)))) (fun t -> ui.Send(Typed t)) body
 
 /// Whether what has the focus is typed into: a touch screen then shows its keyboard.
 let keyboard (focus: string option) (m: State) : int =
     match m.Sheet, focus with
-    | None, Some "company" -> 1
+    | _, Some "company" -> 1
+    | Some { Page = SetUp }, Some id when id.StartsWith "setup/" -> 1
     | Some { Target = Some { Writing = Some(Cells.From _) } }, Some "cell-value" -> 2
     | Some { Target = Some { Writing = Some _ } }, Some "cell-value" -> 1
     | _ -> 0

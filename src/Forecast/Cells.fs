@@ -30,7 +30,12 @@ let title (f: Forecast) (r: int) (w: Writing option) : string =
     | Some(From m) -> row.Label + (if percent row then " (%)" else "") + " from " + f.Layout.Cols.[Layout.monthCol m].Label + " on"
     | Some Formula -> row.Label + " (" + row.Code + ") ="
     | Some Opening -> row.Label + " at the start"
-    | None -> row.Label + (if row.Kind = Kind.Total then ": the sum of the rows below it" else ": nothing to write here")
+    | None ->
+        row.Label
+        + (match row.Kind with
+           | Kind.Total -> ": the sum of the rows below it"
+           | Kind.Header -> ": a heading"
+           | _ -> ": nothing to write here")
 
 /// What is in the field when a cell is opened.
 let text (f: Forecast) (r: int) (w: Writing) : string =
@@ -56,20 +61,27 @@ let private inWords (error: string) : string =
     | "#ERROR!" -> "The formula cannot be read."
     | e -> "The formula gives " + e + "."
 
-/// The forecast with a row replaced, if no cell of it is an error.
+/// A forecast of a model, if the model is sound: its outline holds, and no cell of it is an error.
+let sound (model: Model) (scenario: int) : Result<Forecast, string> =
+    match Validate.model model with
+    | [||] ->
+        let f = Forecast.create model scenario
+        let failed =
+            Forecast.problems f
+            |> Array.tryPick (fun p ->
+                match Forecast.value f p.Row p.Col with
+                | Err _ -> Some(Forecast.show f p.Row p.Col)
+                | _ -> None)
+        match failed with
+        | Some e -> Error(inWords e)
+        | None -> Ok f
+    | problems -> Error problems.[0]
+
+/// The forecast with a row replaced, if it stays sound.
 let private tried (f: Forecast) (r: int) (row: Row) : Result<Forecast, string> =
     let rows = Array.copy f.Model.Rows
     rows.[r] <- row
-    let candidate = Forecast.create { f.Model with Rows = rows } f.Scenario
-    let failed =
-        Forecast.problems candidate
-        |> Array.tryPick (fun p ->
-            match Forecast.value candidate p.Row p.Col with
-            | Err _ -> Some(Forecast.show candidate p.Row p.Col)
-            | _ -> None)
-    match failed with
-    | Some e -> Error(inWords e)
-    | None -> Ok candidate
+    sound { f.Model with Rows = rows } f.Scenario
 
 /// The forecast with what was typed written into a row, or why it cannot be.
 let write (f: Forecast) (r: int) (w: Writing) (typed: string) : Result<Forecast, string> =

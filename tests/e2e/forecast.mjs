@@ -1,6 +1,7 @@
 // End-to-end: the forecast, compiled from F# to WasmGC (dist/ForecastApp.wasm), on a phone in a real Chromium.  It draws everything on one canvas, so it is tapped at canvas
 // coordinates (a finger's targets are large), and what it holds is read from what the module exports.
 //   bash build/build.sh forecast && node tests/e2e/forecast.mjs          CHROMIUM=<path> to use another browser, FORECAST_SHOTS=<dir> for screenshots
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, devices } from 'playwright';
 import { serve, checker } from '@fsharp-wasm/runtime/testing';
@@ -44,8 +45,8 @@ try {
   const bar = canvas.height - 29;                                        // the bar of tabs under the thumb
   await tap(145, bar, 'values');
   check('the key values are a tab', (await ex('onPage')) === 1, String(await ex('onPage')));
-  await tap(243, bar, 'checks');
-  check('and so are the checks', (await ex('onPage')) === 2, String(await ex('onPage')));
+  await tap(340, bar, 'checks');
+  check('and so are the checks', (await ex('onPage')) === 3, String(await ex('onPage')));
 
   // writing: open the drivers, open a number, type over it, and take it back
   await tap(48, bar);
@@ -63,6 +64,23 @@ try {
   check('what is typed is taken, as one step', (await ex('steps')) === 1 && (await ex('writing')) === 0, `${await ex('steps')}`);
   await tap(208, 84, 'undone');                                          // the undo button
   check('and undo takes it back', (await ex('steps')) === 0, `${await ex('steps')}`);
+
+  await tap(330, 473);
+  await tap(308, 218, 'setup');                                          // the gear of the opened cell
+  check('the gear of a cell sets up its row', (await ex('onPage')) === 2, String(await ex('onPage')));
+  await tap(140, 84, 'company');                                         // Set up > Company
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }).catch(() => null), tap(195, 473)]);
+  const csv = download ? readFileSync(await download.path(), 'utf8') : '';
+  check('the forecast downloads as a spreadsheet', /^Row,Name in formulas,/.test(csv) && /,Revenue,/.test(csv), csv.slice(0, 80));
+
+  // what is written is kept by the browser: after a reload the forecast is there again, in its scenario
+  await tap(48, bar);
+  await page.waitForTimeout(1200);
+  check('the forecast is written to the store', (await ex('writes')) > 0, String(await ex('writes')));
+  await page.reload();
+  await page.waitForFunction(() => window.__module?.exports?.made, null, { timeout: 60000 });
+  await page.waitForTimeout(1200);
+  check('and it is there again after a reload', (await ex('made')) === 1 && (await ex('scenario')) === 2, `${await ex('made')} ${await ex('scenario')}`);
   check('no error on the page', errors.length === 0, errors.join(' | '));
 } finally {
   await browser.close();

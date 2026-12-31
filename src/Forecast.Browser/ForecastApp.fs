@@ -16,10 +16,15 @@ type Page() =
     // known gap in its docs/STATUS.md)
     let app =
         let year, month, _ = Dates.civil (int (Browser.Timing.jsNow () / 86_400_000.0))
-        App.create text (if month >= 10 then year + 1 else year) Gfx.now
+        App.create text (if month >= 10 then year + 1 else year) Gfx.now (fun name csv -> Browser.Files.download name "text/csv" csv)
     let mutable seen = -1
+    // the forecast is kept in the store that the address asks for (the browser's storage unless it says another)
+    let keep = Keep.document (Browser.Stores.ofLocation "forecast/") "forecast" app
 
     member _.State = app.Model
+    member _.Open() = keep.Open()
+    member _.Leave() = keep.Leave()
+    member _.Writes = keep.Writes
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
     member _.Finger(finger: bool) =
@@ -27,6 +32,7 @@ type Page() =
         host.Invalidate()
     member _.Keyboard = View.keyboard app.State.Focus app.Model
     member _.Frame(nowMs: float) =
+        keep.Frame nowMs
         if app.Version <> seen then
             seen <- app.Version
             host.Invalidate()
@@ -35,7 +41,17 @@ type Page() =
 let private page = Page()
 
 [<CompiledName("start")>]
-let start () : unit = Gfx.init "gfx"
+let start () : unit =
+    Gfx.init "gfx"
+    page.Open()
+
+/// The page is being left: what has not been saved is saved now.
+[<CompiledName("onLeave")>]
+let onLeave () : unit = page.Leave()
+
+/// How often the forecast was written to its store.
+[<CompiledName("writes")>]
+let writes () : int = page.Writes
 
 [<CompiledName("onResize")>]
 let onResize (w: float) (h: float) (ratio: float) : unit = page.Resize(float32 w, float32 h, float32 ratio)
@@ -93,9 +109,9 @@ let scenario () : int = match page.State.Sheet with Some s -> s.Forecast.Scenari
 [<CompiledName("problems")>]
 let problems () : int = match page.State.Sheet with Some s -> s.Problems.Length | None -> -1
 
-/// 0 the table, 1 the key values, 2 the checks.
+/// 0 the table, 1 the key values, 2 the set-up, 3 the checks.
 [<CompiledName("onPage")>]
-let onPage () : int = match page.State.Sheet with Some s -> (match s.Page with Table -> 0 | Values -> 1 | Checks -> 2) | None -> -1
+let onPage () : int = match page.State.Sheet with Some s -> (match s.Page with Table -> 0 | Overview -> 1 | SetUp -> 2 | Checks -> 3) | None -> -1
 
 /// Whether a month ends with less than no cash.
 [<CompiledName("runsOut")>]

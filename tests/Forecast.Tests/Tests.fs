@@ -92,18 +92,122 @@ let state =
             let m = send [ Scenario 2 ] (made "products")
             Expect.equal (sheet m).Forecast.Scenario 2 "slow customers"
             Expect.isTrue (sheet m).Shortfall.IsSome "its cash runs out"
+        testCase "the charts read the quarters of the rows they name, one line of cash for every scenario" <| fun () ->
+            let s = sheet (made "products")
+            let chart (choice: Charts.Choice) = Charts.spec s.Forecast s.Cash choice
+            Expect.equal (chart Charts.Result).Series.Length 3 "revenue, EBITDA, net income"
+            Expect.equal (chart Charts.Result).Categories.Length 12 "a quarter each"
+            Expect.equal (chart Charts.Scenarios).Series.Length s.Forecast.Model.Scenarios.Length "a line each"
         testCase "the name typed on the start page is the company's" <| fun () ->
             let m = State.init 2027 |> send [ NameText "Acme\nTrading"; Create ]
             Expect.equal (sheet m).Forecast.Model.Name "Acme Trading" "one line"
         testCase "every page draws on a phone and on a desk" <| fun () ->
             for size in [ Vec2.create 390.0f 600.0f; Vec2.create 1280.0f 800.0f ] do
-                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0)
+                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun _ _ -> ())
                 app.Build(0.0f, size) |> ignore
                 app.Dispatch Create
-                for page in [ Table; Values; Checks ] do
+                for page in [ Table; Overview; Checks ] do
                     app.Dispatch(Show page)
                     app.Build(0.0f, size) |> ignore
                 Expect.isTrue app.Model.Sheet.IsSome "a sheet"
     ]
 
-let suites = [ state; editing ]
+/// The set-up page of a row, opened the way a person opens it.
+let private setUpRow (row: string) (m: State) = send [ Configure (((sheet m).Forecast.Model.Rows |> Array.find (fun r -> r.Label = row)).Code) ] m
+let private rowOf (code: string) (m: State) = (sheet m).Forecast.Model.Rows |> Array.find (fun r -> r.Code = code)
+let private refusal (m: State) = snd (sheet m).Refused
+
+let configuring =
+    testList "Setting up the forecast" [
+        testCase "a row is renamed, and its name in formulas with every formula that reads it" <| fun () ->
+            let m = opened "products" |> setUpRow "Rent" |> send [ Commit("label", "Shop rent"); Commit("code", "ShopRent") ]
+            Expect.equal (rowOf "ShopRent" m).Label "Shop rent" "both"
+            Expect.equal (sheet m).Subject (Some "ShopRent") "still the row that is set up"
+            Expect.equal (sheet m).Past.Length 2 "two steps"
+            Expect.equal (refusal (send [ Commit("code", "Month") ] m)) "Month is the number of the column." "a word that is taken"
+        testCase "a row that is read is not deleted; one that is not is, and undo brings it back" <| fun () ->
+            let m = opened "products" |> setUpRow "Units sold" |> send [ RowAction Config.Delete ]
+            Expect.isTrue ((refusal m).StartsWith "Still read by") "refused, with the readers"
+            let rows = (sheet m).Forecast.Model.Rows.Length
+            let added = m |> setUpRow "Rent" |> send [ RowAction Config.AddRow ]
+            Expect.equal (sheet added).Subject (Some "NewRow") "the new row is set up"
+            Expect.equal (sheet added).Forecast.Model.Rows.Length (rows + 1) "one more"
+            let gone = send [ RowAction Config.Delete ] added
+            Expect.equal (sheet gone).Forecast.Model.Rows.Length rows "removed"
+            Expect.equal (sheet (send [ Undo ] gone)).Forecast.Model.Rows.Length (rows + 1) "and back"
+        testCase "a number becomes a formula with what it showed, and the formula is then written" <| fun () ->
+            let m = opened "products" |> setUpRow "Rent" |> send [ Commit("kind", "A formula") ]
+            Expect.equal (rowOf "Rent" m).Formula "3000" "what it showed"
+            let m = send [ Commit("formula", "Marketing * 2") ] m
+            Expect.equal (shown "rent" "Y0" m) (2.0 * shown "marketing" "Y0" m) "written"
+            Expect.equal (refusal (send [ Commit("formula", "Rent + 1") ] m)) "The formula reads itself. Read the month before with [-1]." "refused"
+        testCase "what stands on top is chosen row by row" <| fun () ->
+            let m = opened "products" |> setUpRow "Rent" |> send [ Commit("pin", "Yes") ]
+            Expect.equal (List.last (sheet m).Pinned) "Rent" "on top"
+            Expect.isFalse (List.contains "Rent" (sheet (send [ Commit("pin", "No") ] m)).Pinned) "and off again"
+        testCase "the company's time: the first month, the years; a year out of range is refused" <| fun () ->
+            let m = made "products" |> send [ Show SetUp; SetSection Config.Company; Commit("month", "Apr"); Commit("years", "5") ]
+            Expect.equal (sheet m).Forecast.Layout.Months 60 "five years"
+            Expect.equal (sheet m).Forecast.Model.StartMonth 4 "from April"
+            Expect.equal (refusal (send [ Commit("year", "12") ] m)) "A year from 1990 to 2100." "refused"
+        testCase "a scenario is copied, renamed, and deleted again; the base stays" <| fun () ->
+            let m = made "products" |> send [ Show SetUp; SetSection Config.Scenarios ]
+            let count = (sheet m).Forecast.Model.Scenarios.Length
+            let copied = send [ CopyScenario ] m
+            Expect.equal (sheet copied).Forecast.Model.Scenarios.Length (count + 1) "one more"
+            Expect.equal (sheet copied).Forecast.Scenario count "looked at"
+            let named = send [ Commit("scenario", "New shop") ] copied
+            Expect.equal (sheet named).Forecast.Model.Scenarios.[count].Name "New shop" "renamed"
+            Expect.equal (sheet (send [ DeleteScenario ] named)).Forecast.Model.Scenarios.Length count "gone"
+            Expect.equal (sheet (send [ DeleteScenario ] m)).Forecast.Model.Scenarios.Length count "not the base"
+        testCase "every section of the set-up draws, on a phone and on a desk" <| fun () ->
+            for size in [ Vec2.create 390.0f 600.0f; Vec2.create 1280.0f 800.0f ] do
+                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun _ _ -> ())
+                app.Build(0.0f, size) |> ignore
+                app.Dispatch Create
+                app.Dispatch(Show SetUp)
+                app.Build(0.0f, size) |> ignore
+                app.Dispatch(Configure "Rent")
+                app.Build(0.0f, size) |> ignore
+                for section in [ Config.Company; Config.Scenarios ] do
+                    app.Dispatch(SetSection section)
+                    app.Build(0.0f, size) |> ignore
+    ]
+
+let keeping =
+    testList "Keeping the forecast" [
+        testCase "the download is every row by every month, quarter and year, in numbers; a name that reads as a formula stays a text" <| fun () ->
+            let saved = ResizeArray<string * string>()
+            let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun name text -> saved.Add((name, text)))
+            app.Dispatch Create
+            app.Dispatch(Configure "Rent")
+            app.Dispatch(Commit("label", "=1+1"))
+            app.Dispatch Download
+            let name, csv = saved.[0]
+            Expect.equal name "forecast-My-company.csv" "named after the company"
+            let records = match FSharp.Wasm.Data.Csv.parse csv with Ok r -> r | Error why -> failwith why
+            Expect.equal records.Length (app.Model.Sheet.Value.Forecast.Model.Rows.Length + 1) "a line each and the heading"
+            Expect.equal records.[0].Length (2 + 36 + 12 + 3 + 1) "opening, months, quarters, years"
+            let rent = records |> Array.find (fun r -> r.[1] = "Rent")
+            Expect.equal (rent.[0].Trim()) "'=1+1" "not a formula"
+            Expect.equal rent.[rent.Length - 1] "36000" "a number without commas"
+        testCase "what is kept comes back: the model, the scenario and what stands on top" <| fun () ->
+            let m = opened "service" |> send [ Scenario 1 ] |> setUpRow "Rent" |> send [ Commit("pin", "Yes") ]
+            match Keep.decode (Keep.encode (sheet m)) with
+            | Ok(model, scenario, pinned) ->
+                let back = State.init 2027 |> send [ Restore(model, scenario, pinned) ]
+                Expect.equal (sheet back).Forecast.Model (sheet m).Forecast.Model "the model"
+                Expect.equal (sheet back).Forecast.Scenario 1 "the scenario"
+                Expect.equal (sheet back).Pinned (sheet m).Pinned "on top"
+            | Error why -> failwith why
+            Expect.isTrue (Result.isError (Keep.decode "{}")) "another document is refused"
+        testCase "the start page leaves the forecast there; a new one can be taken back" <| fun () ->
+            let m = made "products"
+            let started = send [ Restart ] m
+            Expect.isTrue started.Starting "the start page"
+            Expect.isFalse (send [ Back ] started).Starting "back to it"
+            let second = send [ PickTemplate "service"; Create ] started
+            Expect.equal (sheet (send [ Undo ] second)).Forecast.Model (sheet m).Forecast.Model "the one before"
+    ]
+
+let suites = [ state; editing; configuring; keeping ]
