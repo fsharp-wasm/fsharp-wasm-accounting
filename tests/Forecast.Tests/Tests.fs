@@ -103,7 +103,7 @@ let state =
             Expect.equal (sheet m).Forecast.Model.Name "Acme Trading" "one line"
         testCase "every page draws on a phone and on a desk" <| fun () ->
             for size in [ Vec2.create 390.0f 600.0f; Vec2.create 1280.0f 800.0f ] do
-                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0)
+                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun _ _ -> ())
                 app.Build(0.0f, size) |> ignore
                 app.Dispatch Create
                 for page in [ Table; Overview; Checks ] do
@@ -162,7 +162,7 @@ let configuring =
             Expect.equal (sheet (send [ DeleteScenario ] m)).Forecast.Model.Scenarios.Length count "not the base"
         testCase "every section of the set-up draws, on a phone and on a desk" <| fun () ->
             for size in [ Vec2.create 390.0f 600.0f; Vec2.create 1280.0f 800.0f ] do
-                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0)
+                let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun _ _ -> ())
                 app.Build(0.0f, size) |> ignore
                 app.Dispatch Create
                 app.Dispatch(Show SetUp)
@@ -176,6 +176,21 @@ let configuring =
 
 let keeping =
     testList "Keeping the forecast" [
+        testCase "the download is every row by every month, quarter and year, in numbers; a name that reads as a formula stays a text" <| fun () ->
+            let saved = ResizeArray<string * string>()
+            let app = App.create TextEngine.approximate 2027 (fun () -> 0.0) (fun name text -> saved.Add((name, text)))
+            app.Dispatch Create
+            app.Dispatch(Configure "Rent")
+            app.Dispatch(Commit("label", "=1+1"))
+            app.Dispatch Download
+            let name, csv = saved.[0]
+            Expect.equal name "forecast-My-company.csv" "named after the company"
+            let records = match FSharp.Wasm.Data.Csv.parse csv with Ok r -> r | Error why -> failwith why
+            Expect.equal records.Length (app.Model.Sheet.Value.Forecast.Model.Rows.Length + 1) "a line each and the heading"
+            Expect.equal records.[0].Length (2 + 36 + 12 + 3 + 1) "opening, months, quarters, years"
+            let rent = records |> Array.find (fun r -> r.[1] = "Rent")
+            Expect.equal (rent.[0].Trim()) "'=1+1" "not a formula"
+            Expect.equal rent.[rent.Length - 1] "36000" "a number without commas"
         testCase "what is kept comes back: the model, the scenario and what stands on top" <| fun () ->
             let m = opened "service" |> send [ Scenario 1 ] |> setUpRow "Rent" |> send [ Commit("pin", "Yes") ]
             match Keep.decode (Keep.encode (sheet m)) with

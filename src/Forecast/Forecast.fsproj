@@ -14,6 +14,7 @@
     <Compile Include="Charts.fs" />
     <Compile Include="Model.fs" />
     <Compile Include="View.fs" />
+    <Compile Include="Export.fs" />
     <Compile Include="Keep.fs" />
     <Compile Include="App.fs" />
   </ItemGroup>

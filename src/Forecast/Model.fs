@@ -113,6 +113,7 @@ type Msg =
     | PickChart of Charts.Choice
     | ToggleSeries of string
     | ChartPointer of Vec2 option
+    | Download
     | Key of name: string * shift: bool
     | Typed of string
 
@@ -329,7 +330,9 @@ module State =
 
     let update (compact: bool) (m: State) (msg: Msg) : State =
         match msg with
-        | UiMsg _ -> m
+        // saving a file is the host's (see `App.create`)
+        | UiMsg _
+        | Download -> m
         | Resize size -> { m with Viewport = size }
         | PickTemplate id -> { m with Setup = { m.Setup with Template = id } }
         | NameText t -> { m with Setup = { m.Setup with Name = TextBuf.create (TextBuf.line t) } }

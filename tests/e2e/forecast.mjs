@@ -1,6 +1,7 @@
 // End-to-end: the forecast, compiled from F# to WasmGC (dist/ForecastApp.wasm), on a phone in a real Chromium.  It draws everything on one canvas, so it is tapped at canvas
 // coordinates (a finger's targets are large), and what it holds is read from what the module exports.
 //   bash build/build.sh forecast && node tests/e2e/forecast.mjs          CHROMIUM=<path> to use another browser, FORECAST_SHOTS=<dir> for screenshots
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, devices } from 'playwright';
 import { serve, checker } from '@fsharp-wasm/runtime/testing';
@@ -67,6 +68,11 @@ try {
   await tap(330, 473);
   await tap(308, 218, 'setup');                                          // the gear of the opened cell
   check('the gear of a cell sets up its row', (await ex('onPage')) === 2, String(await ex('onPage')));
+  await tap(140, 84, 'company');                                         // Set up > Company
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }).catch(() => null), tap(195, 473)]);
+  const csv = download ? readFileSync(await download.path(), 'utf8') : '';
+  check('the forecast downloads as a spreadsheet', /^Row,Name in formulas,/.test(csv) && /,Revenue,/.test(csv), csv.slice(0, 80));
+
   // what is written is kept by the browser: after a reload the forecast is there again, in its scenario
   await tap(48, bar);
   await page.waitForTimeout(1200);

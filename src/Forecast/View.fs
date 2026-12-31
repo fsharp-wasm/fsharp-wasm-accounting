@@ -356,6 +356,7 @@ let private setUp (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
                     button "section-add" "Add a section" Button.Secondary (RowAction Config.AddSection) ]
         | Config.Company, _ ->
             stack [ form (Config.companyFields m)
+                    button "download" "Download as a spreadsheet (CSV)" Button.Secondary Download
                     button "restart" "Start a new forecast" Button.Ghost Restart ]
         | Config.Scenarios, _ ->
             stack [ form (Config.scenarioFields m s.Forecast.Scenario)

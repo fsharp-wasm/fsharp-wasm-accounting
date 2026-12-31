@@ -16,7 +16,7 @@ type Page() =
     // known gap in its docs/STATUS.md)
     let app =
         let year, month, _ = Dates.civil (int (Browser.Timing.jsNow () / 86_400_000.0))
-        App.create text (if month >= 10 then year + 1 else year) Gfx.now
+        App.create text (if month >= 10 then year + 1 else year) Gfx.now (fun name csv -> Browser.Files.download name "text/csv" csv)
     let mutable seen = -1
     // the forecast is kept in the store that the address asks for (the browser's storage unless it says another)
     let keep = Keep.document (Browser.Stores.ofLocation "forecast/") "forecast" app
