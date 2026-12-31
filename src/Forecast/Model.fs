@@ -14,6 +14,14 @@ type Depth =
     | Quarters
     | Months
 
+/// The charts of the overview (their figures are those of `ForecastApp.Plots`).
+[<RequireQualifiedAccess>]
+type ChartKind =
+    | Result
+    | Cash
+    | Scenarios
+    | Bridge
+
 type Page =
     | Table
     | Overview
@@ -93,12 +101,12 @@ type Sheet =
       /// The codes of the rows whose numbers stand on top of the table
       Pinned: string list
       SetupOffset: float32
-      Chart: Charts.Choice
+      Chart: ChartKind
       /// The series of the chart that are switched off, and where the pointer is over it
       Hidden: string list
       Pointer: Vec2 option
-      /// The cash of every scenario by quarter, found when a number changes
-      Cash: (string * float[])[] }
+      /// The cash of every scenario by month, found when a number changes: a book each
+      Compare: Plots.Balances }
 
 type State =
     { Setup: Setup
@@ -150,7 +158,7 @@ type Msg =
     | CopyScenario
     | DeleteScenario
     | SetupScrolled of float32
-    | PickChart of Charts.Choice
+    | PickChart of ChartKind
     | ToggleSeries of string
     | ChartPointer of Vec2 option
     | Download
@@ -194,6 +202,9 @@ module State =
     let private foldedAtStart = [ "Drivers"; "Stock"; "BalanceSheet"; "CashFlow" ]
 
     /// What has to be found anew when a number changes.
+    let private compare (f: Forecast) : Plots.Balances =
+        Plots.Numbers.balances [| for i in 0 .. f.Model.Scenarios.Length - 1 -> f.Model.Scenarios.[i].Name, Forecast.create f.Model i |]
+
     let private checkedSheet (s: Sheet) : Sheet =
         let f = s.Forecast
         let shortfall =
@@ -212,7 +223,7 @@ module State =
             else
                 let plan = s.Budget |> Option.defaultWith (fun () -> Forecast.create { f.Model with Actuals = [||] } f.Scenario)
                 Actuals.against plan f
-        { s with Problems = Forecast.problems f; Shortfall = shortfall; Cash = Charts.cashByScenario f.Model; Variances = variances }
+        { s with Problems = Forecast.problems f; Shortfall = shortfall; Compare = compare f; Variances = variances }
 
     /// A sheet of a model, looked at as a newly opened one is.
     let private sheetOf (compact: bool) (model: FSharp.Wasm.Forecast.Model) (scenario: int) : Sheet =
@@ -244,10 +255,10 @@ module State =
           Refused = "", ""
           Pinned = [ "Revenue"; "EBITDAMargin"; "NetIncome"; "Cash" ]
           SetupOffset = 0.0f
-          Chart = Charts.Result
+          Chart = ChartKind.Result
           Hidden = []
           Pointer = None
-          Cash = [||] }
+          Compare = Plots.Numbers.balances [||] }
         |> checkedSheet
 
     /// A new forecast; the one that was open is a step back from it.

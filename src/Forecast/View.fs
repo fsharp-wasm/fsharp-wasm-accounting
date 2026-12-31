@@ -7,6 +7,7 @@ open FSharp.Graphics.Primitives
 open FSharp.Graphics.Scene
 open FSharp.Graphics.SceneDsl
 open FSharp.Gui
+open FSharp.Graphics.Plot
 open FSharp.Wasm.Forecast
 open FSharp.Wasm.Data
 open FSharp.Wasm.Icons
@@ -285,6 +286,25 @@ let private keyRows : (string * string)[] =
     [| "Revenue", "Revenue"; "Gross margin", "GrossMargin"; "EBITDA", "EBITDA"; "EBITDA margin", "EBITDAMargin"
        "Net income", "NetIncome"; "Net margin", "NetMargin"; "Cash, year end", "Cash"; "Loan, year end", "Loan" |]
 
+/// The figure of the chosen chart, with the budget's line beside what it budgets where both cover the same time.
+let private figure (ui: Ui<Msg>) (s: Sheet) : Spec =
+    let f = s.Forecast
+    let budget = s.Budget |> Option.filter (fun b -> b.Layout.Months = f.Layout.Months)
+    match s.Chart with
+    | ChartKind.Result ->
+        let spec = Plots.Figures.performance (Plots.Numbers.performance f)
+        match budget with
+        | Some b -> spec |> Plot.line "Budgeted revenue" (Plots.Numbers.performance b).Revenue
+        | None -> spec
+    | ChartKind.Cash ->
+        let books = [| yield f.Model.Scenarios.[f.Scenario].Name, f
+                       match budget with
+                       | Some b -> yield "Budget", b
+                       | None -> () |]
+        Plots.Figures.cash ui.Theme.Danger (Plots.Numbers.balances books)
+    | ChartKind.Scenarios -> Plots.Figures.scenarios s.Compare
+    | ChartKind.Bridge -> Plots.Figures.bridge (Plots.Numbers.bridge f (yearOf s))
+
 /// A chart of the quarters, and under it the key values by year.
 let private overview (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene =
     let th = ui.Theme
@@ -295,7 +315,7 @@ let private overview (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene 
     let header = if compact then min 160.0f (w * 0.44f) else 240.0f
     let metrics : Grid.Metrics =
         { RowHeight = 40.0f; HeaderHeight = 36.0f; ColWidth = max 84.0f (min 160.0f ((inner - header) / float32 l.Years)); HeaderWidth = header }
-    let picks, _ = segmented ui "chart" Charts.choices (fun c -> c = s.Chart) (fun c -> ui.Send(PickChart c))
+    let picks, _ = segmented ui "chart" [ "Result", ChartKind.Result; "Cash", ChartKind.Cash; "Scenarios", ChartKind.Scenarios; "Bridge", ChartKind.Bridge ] (fun c -> c = s.Chart) (fun c -> ui.Send(PickChart c))
     let chartY = pad + th.ControlHeight + 8.0f
     // the chart has the larger half of a phone, and a bit more on a desk
     let chartH = max 180.0f ((h - chartY) * (if compact then 0.52f else 0.6f))
@@ -304,7 +324,7 @@ let private overview (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene 
     Group [ ground th.Background w h
             shift pad pad picks
             shift pad chartY
-                (Chart.view ui s.Hidden s.Pointer (fun at -> ui.Send(ChartPointer at)) (fun name -> ui.Send(ToggleSeries name)) (Charts.spec s.Forecast s.Budget s.Cash s.Chart) inner chartH)
+                (Chart.view ui s.Hidden s.Pointer (fun at -> ui.Send(ChartPointer at)) (fun name -> ui.Send(ToggleSeries name)) (figure ui s) inner chartH)
             shift pad gridY
                 (Grid.view ui "key-values" "Key values by year"
                     { Frame = frame; State = Grid.start; Corner = (if s.Variance then "vs budget" else s.Forecast.Model.Scenarios.[s.Forecast.Scenario].Name)
