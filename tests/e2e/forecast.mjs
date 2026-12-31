@@ -43,13 +43,13 @@ try {
   check('and its cash runs out', (await ex('runsOut')) === 1);
 
   const bar = canvas.height - 29;                                        // the bar of tabs under the thumb
-  await tap(145, bar, 'values');
+  await tap(117, bar, 'values');
   check('the key values are a tab', (await ex('onPage')) === 1, String(await ex('onPage')));
-  await tap(340, bar, 'checks');
+  await tap(351, bar, 'checks');
   check('and so are the checks', (await ex('onPage')) === 3, String(await ex('onPage')));
 
   // writing: open the drivers, open a number, type over it, and take it back
-  await tap(48, bar);
+  await tap(39, bar);
   await tap(144, 140);                                                   // still Quarters: back to Years
   await tap(36, 140);
   const before = await ex('rowsShown');
@@ -69,19 +69,19 @@ try {
   await tap(308, 218, 'setup');                                          // the gear of the opened cell
   check('the gear of a cell sets up its row', (await ex('onPage')) === 2, String(await ex('onPage')));
   // the budget's life: sent for review and approved, then nothing is written until it is returned
-  await tap(340, bar);
+  await tap(351, bar);
   await tap(195, 124, 'review');
   await tap(195, 124, 'approved');
   check('the forecast is reviewed and approved as the budget', (await ex('stage')) === 2 && (await ex('budget')) === 1, `${await ex('stage')}`);
-  await tap(48, bar);
+  await tap(39, bar);
   await tap(330, 473, 'locked');
   await page.keyboard.type('9');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(500);
   check('an approved budget is not written into', (await ex('steps')) === 0, `${await ex('steps')}`);
-  await tap(48, bar);
+  await tap(39, bar);
 
-  await tap(243, bar);
+  await tap(273, bar);
   await tap(140, 84, 'company');                                         // Set up > Company
   // the buttons stand at the end of the page: scrolled there, they are where they are whatever the form above holds
   await page.mouse.move(canvas.x + 195, canvas.y + 300);
@@ -92,12 +92,20 @@ try {
   const csv = download ? readFileSync(await download.path(), 'utf8') : '';
   check('the forecast downloads as a spreadsheet', /^Row,Name in formulas,/.test(csv) && /,Revenue,/.test(csv), csv.slice(0, 80));
 
-  await tap(48, bar);
+  // actuals come in as a file the person chooses, also into an approved budget
+  await tap(195, bar, 'actuals-empty');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null), tap(195, 122)]);
+  await chooser?.setFiles({ name: 'actuals.csv', mimeType: 'text/csv', buffer: Buffer.from('row,month,value\nRent,2027-01,9999\nRent,2027-02,3200\n') });
+  await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: `${shots}/forecast-actuals.png` });
+  check('actuals are imported from a file', (await ex('actuals')) === 2 && (await ex('stage')) === 2, `${await ex('actuals')}`);
+
+  await tap(39, bar);
   await tap(360, 140, 'variance');
   check('the table shows the difference to the budget', (await ex('comparing')) === 1);
 
   // what is written is kept by the browser: after a reload the forecast is there again, in its scenario
-  await tap(48, bar);
+  await tap(39, bar);
   await page.waitForTimeout(1200);
   check('the forecast is written to the store', (await ex('writes')) > 0, String(await ex('writes')));
   await page.reload();

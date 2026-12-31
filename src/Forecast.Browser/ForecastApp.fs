@@ -16,7 +16,10 @@ type Page() =
     // known gap in its docs/STATUS.md)
     let app =
         let year, month, _ = Dates.civil (int (Browser.Timing.jsNow () / 86_400_000.0))
-        App.create text (if month >= 10 then year + 1 else year) Gfx.now Browser.Timing.jsNow (fun name csv -> Browser.Files.download name "text/csv" csv)
+        App.create text (if month >= 10 then year + 1 else year) Gfx.now
+            { Save = fun name csv -> Browser.Files.download name "text/csv" csv
+              Pick = fun got -> Browser.Files.pick ".csv,text/csv" (fun _ text -> got text)
+              Today = Browser.Timing.jsNow }
     let mutable seen = -1
     // the forecast is kept in the store that the address asks for (the browser's storage unless it says another)
     let keep = Keep.document (Browser.Stores.ofLocation "forecast/") "forecast" app
@@ -59,6 +62,10 @@ let stage () : int =
     match page.State.Sheet with
     | Some s -> (match Cycle.stage s.Journal with Cycle.Draft -> 0 | Cycle.InReview -> 1 | Cycle.Approved -> 2)
     | None -> 0
+
+/// How many months of rows have an actual.
+[<CompiledName("actuals")>]
+let actuals () : int = match page.State.Sheet with Some s -> s.Variances.Length | None -> 0
 
 /// Whether the table shows the differences to the budget.
 [<CompiledName("comparing")>]
@@ -125,7 +132,7 @@ let problems () : int = match page.State.Sheet with Some s -> s.Problems.Length 
 
 /// 0 the table, 1 the key values, 2 the set-up, 3 the checks.
 [<CompiledName("onPage")>]
-let onPage () : int = match page.State.Sheet with Some s -> (match s.Page with Table -> 0 | Overview -> 1 | SetUp -> 2 | Checks -> 3) | None -> -1
+let onPage () : int = match page.State.Sheet with Some s -> (match s.Page with Table -> 0 | Overview -> 1 | SetUp -> 2 | Checks -> 3 | PlanActual -> 4) | None -> -1
 
 /// Whether a month ends with less than no cash.
 [<CompiledName("runsOut")>]

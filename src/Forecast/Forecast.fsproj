@@ -12,13 +12,16 @@
     <Compile Include="Cells.fs" />
     <Compile Include="Config.fs" />
     <Compile Include="Cycle.fs" />
-    <Compile Include="Charts.fs" />
     <Compile Include="Model.fs" />
     <Compile Include="View.fs" />
     <Compile Include="Export.fs" />
     <Compile Include="Keep.fs" />
     <Compile Include="App.fs" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Forecast.Charts/Forecast.Charts.fsproj" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="FSharp.Wasm.Forecast" />
     <PackageReference Include="FSharp.Wasm.Data" />
@@ -31,7 +34,5 @@
     <PackageReference Include="FSharp.Gui" />
     <PackageReference Include="FSharp.Gui.Brand" />
     <PackageReference Include="FSharp.Gui.Charts" />
-    <PackageReference Include="FSharp.Graphics.Charts.Live" />
-    <PackageReference Include="FSharp.Wasm.Info" />
   </ItemGroup>
 </Project>
