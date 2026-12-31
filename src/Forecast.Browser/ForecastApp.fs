@@ -6,16 +6,17 @@ open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
 open FSharp.Graphics.Canvas
 open FSharp.Wasm.Edit
+open FSharp.Wasm.Data
 open ForecastApp
 
 type Page() =
     let text = CanvasTextEngine() :> ITextEngine
     let host = CanvasHost text
-    // a forecast is of what is coming: from October on the next year is offered.  The year is read off the host's clock as years of the average length since 1970 (the compiler has no
-    // DateTime yet: known gap in its docs/STATUS.md)
+    // a forecast is of what is coming: from October on the next year is offered.  The day is the host's clock, its calendar that of the core (the compiler has no DateTime yet:
+    // known gap in its docs/STATUS.md)
     let app =
-        let year = 31_556_952_000.0
-        App.create text (1970 + int ((Browser.Timing.jsNow () + year / 4.0) / year)) Gfx.now
+        let year, month, _ = Dates.civil (int (Browser.Timing.jsNow () / 86_400_000.0))
+        App.create text (if month >= 10 then year + 1 else year) Gfx.now
     let mutable seen = -1
 
     member _.State = app.Model
@@ -99,3 +100,11 @@ let onPage () : int = match page.State.Sheet with Some s -> (match s.Page with T
 /// Whether a month ends with less than no cash.
 [<CompiledName("runsOut")>]
 let runsOut () : bool = match page.State.Sheet with Some s -> s.Shortfall.IsSome | None -> false
+
+/// Whether a cell is opened.
+[<CompiledName("writing")>]
+let writing () : bool = match page.State.Sheet with Some s -> s.Target.IsSome | None -> false
+
+/// The changes that can be taken back.
+[<CompiledName("steps")>]
+let steps () : int = match page.State.Sheet with Some s -> s.Past.Length | None -> 0
