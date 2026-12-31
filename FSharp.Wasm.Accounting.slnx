@@ -6,4 +6,7 @@
   <Project Path="src/Forecast/Forecast.fsproj" />
   <Project Path="src/Forecast.Browser/Forecast.Browser.fsproj" />
   <Project Path="tests/Forecast.Tests/Forecast.Tests.fsproj" />
+  <Project Path="src/Forecast.Charts/Forecast.Charts.fsproj" />
+  <Project Path="tests/Forecast.Charts.Tests/Forecast.Charts.Tests.fsproj" />
+  <Project Path="tests/Forecast.Charts.WasmTests/Forecast.Charts.WasmTests.fsproj" />
 </Solution>

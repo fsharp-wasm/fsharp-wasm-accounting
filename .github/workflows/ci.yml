@@ -27,7 +27,9 @@ jobs:
       - name: Build
         run: dotnet build FSharp.Wasm.Accounting.slnx -c Release
       - name: Tests
-        run: dotnet run --project tests/Accounting.Tests -c Release --no-build
+        run: |
+          dotnet run --project tests/Accounting.Tests -c Release --no-build
+          dotnet run --project tests/Forecast.Charts.Tests -c Release --no-build
       - name: The desktop program in its window (Xvfb, Mesa's software GL, the mouse and the keyboard of X)
         run: |
           sudo apt-get update -qq
@@ -79,6 +81,11 @@ jobs:
         env:
           FSHARP_WASM_DIR: ${{ github.workspace }}/compiler
         run: bash build/build.sh
+
+      - name: The suites compiled to WebAssembly GC (the forecast's charts)
+        env:
+          FSHARP_WASM_DIR: ${{ github.workspace }}/compiler
+        run: bash build/test.sh wasm
 
       - name: Install Playwright and Chromium
         run: |
