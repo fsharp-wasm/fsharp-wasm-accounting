@@ -1529,4 +1529,15 @@ let desktop =
             finally (if System.IO.Directory.Exists dir then System.IO.Directory.Delete(dir, true))
     ]
 
-let suites = [ ledger; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene; charts ]
+let coreHost =
+    testList "Host over the one Elmish loop" [
+        testCase "the page as a core program: the host takes the same steps as Model.update, and what Init made is its model" <| fun () ->
+            let host = App.create TextEngine.approximate lines clock
+            let msgs = [ Resize(Vec2.create 900.0f 700.0f) ]
+            Expect.equal host.Model.Viewport (init ()).Viewport "the model of Init"
+            msgs |> List.iter host.Dispatch
+            Expect.equal host.Model.Viewport (send msgs (init ())).Viewport "the model after the same messages"
+            Expect.equal host.Version 1 "one message, counted"
+    ]
+
+let suites = [ coreHost; ledger; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene; charts ]

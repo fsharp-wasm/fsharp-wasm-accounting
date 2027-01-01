@@ -5,7 +5,7 @@ open FSharp.Wasm.Frame
 open FSharp.Wasm.Formula
 open FSharp.Wasm.Data
 open FSharp.Wasm.Edit
-open FSharp.Graphics.Tea
+open FSharp.Wasm.Elmish
 open FSharp.Gui
 
 /// Two dimensions of the ledger set against each other.
