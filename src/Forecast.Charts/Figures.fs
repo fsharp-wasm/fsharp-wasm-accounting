@@ -100,9 +100,14 @@ module Figures =
         |> Plot.xAxis (fun a -> { a with Format = Some monthTick; Grid = false })
         |> Plot.yAxis moneyAxis
 
-    /// The cash of one scenario, with the month it runs out marked.  `alert` is the colour of the mark.
+    /// The cash of one scenario (the first line; further ones stand beside it), with the month it runs out marked.  `alert` is the colour of the mark.  The first line is called
+    /// "Cash" whatever the scenario, which the title names: so the line moves when another scenario is shown, instead of one line leaving and another growing.
     let cash (alert: FSharp.Math.Color) (b: Balances) : Spec =
-        let spec = overMonths "Cash at the end of the month" b
+        let title =
+            match b.Lines |> Array.tryHead with
+            | Some(name, _) -> "Cash: " + name
+            | None -> "Cash"
+        let spec = overMonths title { b with Lines = b.Lines |> Array.mapi (fun i (name, values) -> (if i = 0 then "Cash" else name), values) }
         match b.Lines |> Array.tryHead |> Option.bind (fun (_, values) -> Numbers.shortfall values) with
         | Some month -> spec |> Plot.annotate (VLine(b.At.[month - 1], "Cash runs out: " + b.Months.[month - 1], alert))
         | None -> spec

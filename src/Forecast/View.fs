@@ -324,7 +324,7 @@ let private overview (ui: Ui<Msg>) (s: Sheet) (w: float32) (h: float32) : Scene 
     Group [ ground th.Background w h
             shift pad pad picks
             shift pad chartY
-                (Chart.view ui s.Hidden s.Pointer (fun at -> ui.Send(ChartPointer at)) (fun name -> ui.Send(ToggleSeries name)) (figure ui s) inner chartH)
+                (s.Charts.Scene(string s.Chart, figure ui s, ChartTheme.ofTheme th, inner, chartH))
             shift pad gridY
                 (Grid.view ui "key-values" "Key values by year"
                     { Frame = frame; State = Grid.start; Corner = (if s.Variance then "vs budget" else s.Forecast.Model.Scenarios.[s.Forecast.Scenario].Name)

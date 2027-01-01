@@ -36,7 +36,9 @@ type Page() =
     member _.Keyboard = View.keyboard app.State.Focus app.Model
     member _.Frame(nowMs: float) =
         keep.Frame nowMs
-        if app.Version <> seen then
+        // a chart on its way to new numbers (or answering the pointer) is drawn again without the model having changed
+        let moving = match app.Model.Sheet with Some s -> s.Charts.Advance(float32 nowMs) | None -> false
+        if app.Version <> seen || moving then
             seen <- app.Version
             host.Invalidate()
         host.Frame(nowMs, false, 0.0f, fun time size -> app.Build(time, size))

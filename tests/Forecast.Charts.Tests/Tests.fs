@@ -1,6 +1,7 @@
 module ForecastApp.Plots.Tests.Tests
 
 open FSharp.Math
+open FSharp.Graphics.Core
 open FSharp.Graphics.Plot
 open FSharp.Wasm.Forecast
 open Wasmecto
@@ -58,4 +59,54 @@ let figures =
             Expect.equal [ for v in [ 0.0; 950.0; 12500.0; -40000.0; 3000000.0; 999999.0 ] -> Figures.money 1.0 v ] [ "0"; "950"; "12.5k"; "-40k"; "3M"; "1M" ] "units"
     ]
 
-let suites = [ figures ]
+let private colors = FSharp.Graphics.Charts.Theme.light (FontId 1UL)
+
+/// Where the marks of a chart are at a moment.
+let private marks (board: Board) (key: string) (at: float32) =
+    (board.Chart key).Value.Plotter.Shown(at).Marks |> Array.map (fun m -> m.Key, List.ofArray m.Geo)
+
+/// The cash chart of a book on a board that has grown in and come to rest (the clock at `10000`).
+let private rested () =
+    let f = book ()
+    let board = Board()
+    let show (g: Forecast) = board.Scene("cash", Figures.cash Color.Black (Numbers.balances [| g.Model.Scenarios.[g.Scenario].Name, g |]), colors, 360.0f, 240.0f) |> ignore
+    show f
+    for i in 0 .. 10 do board.Advance(float32 i * 1000.0f) |> ignore
+    f, board, show
+
+/// The marks just after a change, halfway and at the end.
+let private travel (board: Board) =
+    [ for at in [ 10001.0f; 10350.0f; 13000.0f ] ->
+          board.Advance at |> ignore
+          marks board "cash" at ]
+
+let live =
+    testList "Forecast charts, live" [
+        testCase "an edit of a driver moves the line: the same marks, from where they were to the new places" <| fun () ->
+            let f, board, show = rested ()
+            let before = marks board "cash" 10000.0f
+            show (Forecast.setDriver f f.Codes.["price"] 1 40.0)
+            match travel board with
+            | [ start; middle; finish ] ->
+                Expect.equal (Array.map fst finish) (Array.map fst before) "no mark leaves or grows"
+                Expect.isTrue (finish <> before) "they are elsewhere"
+                Expect.isTrue (middle <> start && middle <> finish) "and on the way there in between"
+            | _ -> Expect.isTrue false "three moments"
+            Expect.isFalse (board.Advance 20000.0f) "then at rest"
+        testCase "the same numbers again move nothing and cost no frame" <| fun () ->
+            let f, board, show = rested ()
+            let before = marks board "cash" 10000.0f
+            show f
+            Expect.isFalse (board.Advance 10016.0f) "no frame"
+            Expect.equal (marks board "cash" 10016.0f) before "no mark moved"
+        testCase "another scenario moves the same line" <| fun () ->
+            let f, board, show = rested ()
+            let points (ms: (string * float32 list)[]) = ms |> Array.map fst |> Array.filter (fun k -> k.StartsWith "pt/")
+            let before = points (marks board "cash" 10000.0f)
+            show (Forecast.useScenario f 2)
+            Expect.isTrue (board.Advance 10001.0f) "it moves"
+            board.Advance 13000.0f |> ignore
+            Expect.equal (points (marks board "cash" 13000.0f)) before "point for point"
+    ]
+
+let suites = [ figures; live ]

@@ -102,9 +102,8 @@ type Sheet =
       Pinned: string list
       SetupOffset: float32
       Chart: ChartKind
-      /// The series of the chart that are switched off, and where the pointer is over it
-      Hidden: string list
-      Pointer: Vec2 option
+      /// The charts on the data graph: they move to new numbers, and answer the pointer and their legends themselves
+      Charts: Plots.Board
       /// The cash of every scenario by month, found when a number changes: a book each
       Compare: Plots.Balances }
 
@@ -159,8 +158,6 @@ type Msg =
     | DeleteScenario
     | SetupScrolled of float32
     | PickChart of ChartKind
-    | ToggleSeries of string
-    | ChartPointer of Vec2 option
     | Download
     /// A file of actuals asked for, its text when it has come, and all actuals forgotten
     | ImportActuals
@@ -256,8 +253,7 @@ module State =
           Pinned = [ "Revenue"; "EBITDAMargin"; "NetIncome"; "Cash" ]
           SetupOffset = 0.0f
           Chart = ChartKind.Result
-          Hidden = []
-          Pointer = None
+          Charts = Plots.Board()
           Compare = Plots.Numbers.balances [||] }
         |> checkedSheet
 
@@ -489,9 +485,7 @@ module State =
         | Cancel -> m |> onSheet (fun s -> { s with Target = None; Message = "" })
         | Configure code -> m |> onSheet (fun s -> { s with Page = SetUp; Section = Config.ThisRow; Subject = Some code; Form = Form.start; Target = None; Refused = "", ""; SetupOffset = 0.0f })
         | SetSection section -> m |> onSheet (fun s -> { s with Section = section; Form = Form.start; Refused = "", ""; SetupOffset = 0.0f })
-        | PickChart choice -> m |> onSheet (fun s -> { s with Chart = choice; Hidden = []; Pointer = None })
-        | ToggleSeries name -> m |> onSheet (fun s -> { s with Hidden = (if List.contains name s.Hidden then List.filter ((<>) name) s.Hidden else name :: s.Hidden) })
-        | ChartPointer at -> m |> onSheet (fun s -> { s with Pointer = at })
+        | PickChart choice -> m |> onSheet (fun s -> { s with Chart = choice })
         | SetupScrolled offset -> m |> onSheet (fun s -> { s with SetupOffset = offset })
         | FormState form -> m |> onSheet (fun s -> { s with Form = form })
         | Commit(field, value) -> m |> onSheet (commit field value)

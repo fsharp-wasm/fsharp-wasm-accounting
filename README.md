@@ -183,4 +183,4 @@ is fixed in the compiler, not worked around here).
 
 ## The charts of the forecast
 
-`src/Forecast.Charts` (namespace `ForecastApp.Plots`) holds the charts of a forecast as data: revenue and EBITDA by quarter, cash by month with the month it runs out, the bridge from revenue to net income of a year, and the cash of every scenario. `Numbers` reads the numbers off a book, `Figures` turns them into a `Spec` of FSharp.Graphics.Plot, which the page draws with `Chart.view` of FSharp.Gui.Charts.
+`src/Forecast.Charts` (namespace `ForecastApp.Plots`) holds the charts of a forecast as data: revenue and EBITDA by quarter, cash by month with the month it runs out, the bridge from revenue to net income of a year, and the cash of every scenario. `Numbers` reads the numbers off a book, `Figures` turns them into a `Spec` of FSharp.Graphics.Plot, and `Board` keeps the charts on the data graph (FSharp.Graphics.Charts.Live), so that they move to new numbers. The entry point is `board.Scene(key, spec, colors, w, h)`, with `board.Advance now` in the host's frame (true: draw again).
