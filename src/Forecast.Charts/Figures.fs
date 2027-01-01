@@ -86,6 +86,7 @@ module Figures =
         |> Plot.yAxis moneyAxis
 
     /// The name of a tick in years: the year where one begins, the month where the tick is another month, nothing between two months.
+    /// Stays here until the shared scale and axis layer formats time (fsharp-wasm-graphics#28).
     let monthTick (_: float) (x: float) : string =
         let months = x * 12.0
         let n = int (floor (months + 0.5))
