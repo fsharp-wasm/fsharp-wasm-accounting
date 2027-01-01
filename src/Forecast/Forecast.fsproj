@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The financial forecast of a company as a TEA application: pick a kind of company, and its income statement, balance sheet, cash flow and key values stand as one table whose
+       rows are a tree and whose columns fold from months to quarters and years.  The model and the sums are FSharp.Wasm.Forecast of fsharp-wasm-core; the shell, the table and the
+       fields are FSharp.Gui.  Library only; the browser module is ../Forecast.Browser.  Runs under .NET and as WebAssembly GC. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>FSharp.Wasm.ForecastApp</AssemblyName>
+    <RootNamespace>ForecastApp</RootNamespace>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Cells.fs" />
+    <Compile Include="Config.fs" />
+    <Compile Include="Cycle.fs" />
+    <Compile Include="Model.fs" />
+    <Compile Include="View.fs" />
+    <Compile Include="Export.fs" />
+    <Compile Include="Keep.fs" />
+    <Compile Include="App.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Forecast.Charts/Forecast.Charts.fsproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FSharp.Wasm.Forecast" />
+    <PackageReference Include="FSharp.Wasm.Data" />
+    <PackageReference Include="FSharp.Wasm.Persist" />
+    <PackageReference Include="FSharp.Wasm.Store" />
+    <PackageReference Include="FSharp.Wasm.Edit" />
+    <PackageReference Include="FSharp.Wasm.Icons" />
+    <PackageReference Include="FSharp.Graphics.Icons" />
+    <PackageReference Include="FSharp.Graphics.SceneDsl" />
+    <PackageReference Include="FSharp.Gui" />
+    <PackageReference Include="FSharp.Gui.Brand" />
+    <PackageReference Include="FSharp.Gui.Charts" />
+  </ItemGroup>
+</Project>

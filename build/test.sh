@@ -23,3 +23,5 @@ suite() {
   fi
 }
 suite tests/Accounting.Tests -
+suite tests/Forecast.Tests -
+suite tests/Forecast.Charts.Tests tests/Forecast.Charts.WasmTests

@@ -16,6 +16,19 @@ Actual, Budget and the variance between them, and opens **the lines behind any c
 
 ![The journal lines behind a cell, in a tab](docs/images/accounting-grid-lines.png)
 
+## The forecast
+
+A second application beside the grid (2026-12-31): the **financial forecast of a company**, `web/forecast.html`. Pick a kind of company (products and stock, or services), its
+name and first year, and its income statement, balance sheet, cash flow and key values stand as one table: rows are a tree, three years of months fold into quarters and years,
+scenarios are one tap, and the page says in which month the cash runs out. A tap on a number writes it from that month on (in a scenario, for that scenario only), a tap on a result edits its formula by the names of the rows, and every step can be taken back. **Set up** configures a row (name, name in formulas, what it is, how it is shown and folded, shown on top, its place in the outline), the company and its time, and the scenarios. **Overview** draws the result, the cash, the scenarios and the bridge from revenue to net income, with the budget's line beside what it budgets (the figures of `src/Forecast.Charts`, below). **Budget** is where it stands: a draft is sent for review, approved by who may approve (a switch in Set up → Company for now) or returned; what is in review or approved is not changed, and every move is on a journal with its day (`FSharp.Wasm.Persist.Journal`). What was last approved is the budget: the scales beside the table show every row and period as its difference to it (the key values and the overview too). **Actuals** takes the months that are over from a CSV file (`row,month,value`, e.g. `Rent,2027-01,3200`): an actual stands in its month in place of the plan, what follows reads it, and each is set against the budget (or the plan) as a variance; they come in also into an approved budget. **Set up → Company** also downloads the whole forecast as CSV. The forecast is kept in the browser (`FSharp.Wasm.Store`, as the grid keeps its plan; `?store=` chooses another). Made for a phone first. The model, the formulas and the templates are `FSharp.Wasm.Forecast` of
+[core](https://github.com/fsharp-wasm/fsharp-wasm-core); the app is `src/Forecast` (a TEA program on `FSharp.Gui`) and `src/Forecast.Browser` (the module).
+
+```bash
+bash build/build.sh forecast && bash build/serve.sh
+```
+
+`FSharp.Wasm.Forecast` is not in a release yet: until it is, build against the latest layers (`eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"`).
+
 ## The charts
 
 The **Charts** tab draws the same ledger (2026-12-25), in **Actual** or in **Budget** as chosen above the table (a variance is no quantity to draw; Actual is shown), for both years or one:
@@ -167,3 +180,7 @@ is fixed in the compiler, not worked around here).
 ## License
 
 [Apache-2.0](LICENSE).
+
+## The charts of the forecast
+
+`src/Forecast.Charts` (namespace `ForecastApp.Plots`) holds the charts of a forecast as data: revenue and EBITDA by quarter, cash by month with the month it runs out, the bridge from revenue to net income of a year, and the cash of every scenario. `Numbers` reads the numbers off a book, `Figures` turns them into a `Spec` of FSharp.Graphics.Plot, and `Board` keeps the charts on the data graph (FSharp.Graphics.Charts.Live), so that they move to new numbers. The entry point is `board.Scene(key, spec, colors, w, h)`, with `board.Advance now` in the host's frame (true: draw again).
