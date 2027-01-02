@@ -31,7 +31,7 @@
     <PackageReference Include="FSharp.Wasm.Graph" />
     <PackageReference Include="FSharp.Wasm.Live" />
     <PackageReference Include="FSharp.Wasm.Icons" />
-    <PackageReference Include="FSharp.Graphics.Tea" />
+    <PackageReference Include="FSharp.Wasm.Elmish" />
     <PackageReference Include="FSharp.Graphics.SceneDsl" />
     <PackageReference Include="FSharp.Gui" />
     <PackageReference Include="FSharp.Graphics.Icons" />
