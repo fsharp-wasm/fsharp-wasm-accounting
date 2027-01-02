@@ -57,6 +57,7 @@ let figures =
                 [ 2; 1; 3; 1 ] "series"
         testCase "money on an axis is short" <| fun () ->
             Expect.equal [ for v in [ 0.0; 950.0; 12500.0; -40000.0; 3000000.0; 999999.0 ] -> Figures.money 1.0 v ] [ "0"; "950"; "12.5k"; "-40k"; "3M"; "1M" ] "units"
+            Expect.equal [ for v in [ 2.5e9; nan ] -> Figures.money 1.0 v ] [ "2.5G"; "–" ] "beyond a billion, and what is not a number"
     ]
 
 let private colors = FSharp.Graphics.Charts.Theme.light (FontId 1UL)

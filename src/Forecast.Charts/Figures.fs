@@ -2,6 +2,7 @@
 /// are others (they are compared by value), and a test reads a figure without drawing it.
 namespace ForecastApp.Plots
 
+open FSharp.Wasm.Data
 open FSharp.Math
 open FSharp.Graphics.Plot
 open FSharp.Wasm.Forecast
@@ -66,14 +67,7 @@ module Numbers =
 
 module Figures =
     /// Money on an axis, short enough for a phone: 950, 12.5k, 3M.
-    let money (_: float) (v: float) : string =
-        let short (x: float) (unit': string) =
-            let tenths = int (abs x * 10.0 + 0.5)
-            let whole, rest = tenths / 10, tenths % 10
-            (if x < 0.0 && tenths > 0 then "-" else "") + string whole + (if rest = 0 then "" else "." + string rest) + unit'
-        if abs v >= 999950.0 then short (v / 1000000.0) "M"
-        elif abs v >= 1000.0 then short (v / 1000.0) "k"
-        else short v ""
+    let money (_: float) : float -> string = Format.short (fun _ -> 1)
 
     let private moneyAxis (a: AxisSpec) : AxisSpec = { a with Format = Some money; IncludeZero = true }
 

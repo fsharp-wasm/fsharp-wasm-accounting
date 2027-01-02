@@ -13,6 +13,7 @@
     <Compile Include="Board.fs" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="FSharp.Wasm.Data" />
     <PackageReference Include="FSharp.Wasm.Forecast" />
     <PackageReference Include="FSharp.Graphics.Plot" />
     <PackageReference Include="FSharp.Wasm.Graph" />
