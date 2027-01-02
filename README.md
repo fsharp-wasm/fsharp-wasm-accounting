@@ -63,20 +63,43 @@ click on the project again shows it; closing a tab closes the book, not the proj
 
 ![The workbench: the tree of projects, the book of one of them in a tab](docs/images/accounting-workbench.png)
 
+## A ledger from a file
+
+**Open a ledger** reads a CSV of journal lines and shows it in the place of the made-up one: the same pivots, charts, corrections and plan. **Save the ledger** writes the open one in the same form, which is the easiest
+way to get an example. The first line names the columns, in any order:
+
+```csv
+account,cost centre,date,amount,budget
+Revenue:Product sales:4000 Domestic,EMEA:Berlin,2025-01-31,1000.50,900
+Operating expenses:Premises:6100 Rent,EMEA:Berlin,2025-02-01,-200,-210.25
+```
+
+- `account` is a path with the levels separated by colons (as ledger-cli writes it), at least two levels; accounts go by their number or name, and lines sit on leaves only.
+- `date` is `2026-03-31` or `31.03.2026`; the table shows whole years, from the first to the last that occurs.
+- `amount` is what was booked, income positive and costs negative (that is what tells a class of revenue from one of costs). `cost centre` (a path too) and `budget` may be left out.
+- Semicolons with a decimal comma, as a German spreadsheet writes, are read as well. A thousands separator is refused, not guessed.
+- A file that is none of this changes nothing, and the status line says why, with the line.
+
+The plan of an opened ledger is kept apart, under a key made from the file's text: the same file brings its plan back, and no plan is ever written over another ledger. The file itself is not kept; after a reload it is
+opened again. What is saved are the journal lines (with their corrections) and the budget they carry, not the plan written over it. The code is `src/Accounting/JournalFile.fs`.
+
 ## What it costs
 
-Measured 2026-11-24 in a headless Chromium **without a GPU** (software rasterisation; `node tests/perf/grid.mjs`, three runs, the figures are medians of the best-agreeing run), on the
-machine this was developed on. A GPU draws faster; compare before and after on one machine, not across machines.
+Measured 2027-01-02 in a headless Chromium **without a GPU** (software rasterisation; `node tests/perf/grid.mjs`, three runs, the figures are those of the two that agree), on the
+four-core machine this was developed on. A GPU draws faster; compare before and after on one machine, not across machines.
 
 | | |
 |---|---|
-| making the million lines (an account, a cost centre, a month, an amount, a budget) | 37 ms |
-| turning the table: the cube built again from all million lines | 4 to 5 ms |
+| making the million lines (an account, a cost centre, a month, an amount, a budget) | 30 ms |
+| turning the table: the cube built again from all million lines | 4 ms |
 | the lines behind one cell | 4 ms |
-| the lines behind the grand total, all million of them, found | 11 to 27 ms |
-| a frame while scrolling the pivot table (83 rows × 35 columns open): the callback | 2.3 ms median, 3.3 ms at the 95th percentile; 0.6 ms of it is the module, the rest the browser's Canvas 2D |
-| a frame while scrolling the million lines (a table of 1 000 000 rows) | 1.8 ms median, 3.1 ms at the 95th percentile; 0.5 ms the module's |
-| the module | 213 KB, uncompressed |
+| the lines behind the grand total, all million of them, found | 9 to 13 ms |
+| **Save the ledger**: a million lines as a CSV of 78 MB | 1.9 s |
+| **Open a ledger**: that file read and shown | 3.0 to 3.1 s, 2.3 s of it reading |
+| a number kept in a plan cell (every group open): the module's update, with its totals and formulas | 0.1 ms median, 0.2 ms at the 95th percentile; undo the same (0.1 ms is the step of the browser's clock) |
+| a frame while scrolling the pivot table (83 rows × 35 columns open): the callback | 2.3 ms median, 3.1 ms at the 95th percentile; 1.0 ms of it is the module, the rest the browser's Canvas 2D |
+| a frame while scrolling the million lines (a table of 1 000 000 rows) | 1.8 ms median, 2.5 ms at the 95th percentile; 0.9 ms the module's |
+| the module | 1.5 MB, 412 KB gzipped: 522 KB code, 431 KB data, 398 KB names of functions (`fsharp-wasm --stripNames` leaves those out: 1.09 MB, 286 KB gzipped) |
 
 Why it is fast: a hierarchy is a tree over ordered leaves, so every group is a **contiguous range**, and the cube keeps its matrix of leaves as **prefix sums**: the total of any group of rows over any
 group of columns is four reads, however large the groups are. Turning the table is one pass over the lines. The grid draws only what is in its window, so a table of a million rows
@@ -149,7 +172,7 @@ context answers every name with a stub; `FSharp.Graphics.Host.Window` refuses th
 
 ## Not yet
 
-- The ledger is made up (a seed makes the same million lines every time); nothing is read from a file or a server yet.
+- A ledger is read from a file (above), not from a server, and only by the single page: a book of the workbench is made up (a seed makes the same lines every time).
 - The workspace (the tree, the names, which books are open) is in the browser's memory and gone with the page; keeping it belongs to the offline data layer of the platform, which is not there yet.
 - A range of cells cannot be selected with a finger.
 - A tablet has the layout of a desktop (its targets are a finger's).  A laptop with a touch screen keeps the small rows.

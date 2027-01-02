@@ -1,7 +1,8 @@
 // What the accounting grid costs, measured in a real Chromium.   bash build/build.sh && node tests/perf/grid.mjs
 //   1  a table that is turned: the cube built again from a million lines, as the module times it
 //   2  the lines behind a cell, down to all million of them (one pass over the journal), as the module times it
-//   3  scrolling: the callback of every animation frame that draws, timed in the page; once with the context's methods real, once with them empty (what is left is the module:
+//   3  writing a cell of the plan, and undoing it: what the module takes for the key that keeps it (the totals and the formulas follow)
+//   4  scrolling: the callback of every animation frame that draws, timed in the page; once with the context's methods real, once with them empty (what is left is the module:
 //      the scene, the cells, the crossing and the glue), so that the browser's share is told apart from ours
 // Numbers vary by some percent between runs and a lot between machines (this is a software-rendered headless Chromium): compare before and after on one machine.
 import { fileURLToPath } from 'node:url';
@@ -11,7 +12,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 const p95 = (xs) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * 0.95))];
 const MOVES = 300;
-const GRID_X = 16, GRID_Y = 182, HEAD_W = 240, HEAD_H = 32, ROW_H = 28, COL_W = 136;
+const GRID_X = 16, GRID_Y = 224, HEAD_W = 240, HEAD_H = 32, ROW_H = 28, COL_W = 136;
 
 async function session({ emptyCalls = false }) {
   const { server, base } = await serve(root);
@@ -65,9 +66,9 @@ async function session({ emptyCalls = false }) {
   await s.page.mouse.click(...s.at(GRID_X + HEAD_W + COL_W / 2, GRID_Y + HEAD_H + ROW_H / 2));
   await s.page.keyboard.press('Enter');
   await s.page.waitForTimeout(400);
-  console.log(`opening the lines behind the grand total (${(await s.ex('tabCount')) === 2 ? 'a tab of all of them' : 'no tab?'}): ${(await s.ex('updateMs')).toFixed(1)} ms for one pass over ${(await s.ex('lines')).toLocaleString('en')} lines`);
+  console.log(`opening the lines behind the grand total (${(await s.ex('tabCount')) === 4 ? 'a tab of all of them' : 'no tab?'}): ${(await s.ex('updateMs')).toFixed(1)} ms for one pass over ${(await s.ex('lines')).toLocaleString('en')} lines`);
   // one cell
-  await s.page.mouse.click(...s.at(16 + 40, 144 + 18));
+  await s.page.mouse.click(...s.at(16 + 40, 186));                  // the first tab: the pivot table again
   await s.page.waitForTimeout(200);
   await s.page.mouse.click(...s.at(GRID_X + HEAD_W + COL_W * 3 + COL_W / 2, GRID_Y + HEAD_H + ROW_H * 3 + ROW_H / 2));
   await s.page.keyboard.press('Enter');
@@ -76,7 +77,28 @@ async function session({ emptyCalls = false }) {
   await s.close();
 }
 
-// 3: scrolling a table in which every group is open (83 rows, 35 columns), then the table of all million lines
+// 3: a number kept in a plan cell of the table with every group open, and the step undone
+{
+  const s = await session({});
+  await s.page.mouse.click(...s.at(16 + 64 + 100, 98 + 17));       // the measure Budget: the one that is written
+  await s.page.mouse.click(...s.at(s.box.width - 150, 98 + 17));   // Open all
+  await s.page.waitForTimeout(500);
+  await s.page.mouse.click(...s.at(GRID_X + HEAD_W + COL_W * 3 + COL_W / 2, GRID_Y + HEAD_H + ROW_H * 3 + ROW_H / 2));
+  const kept = [], undone = [];
+  for (let i = 0; i < 21; i++) {
+    await s.page.keyboard.type(String(1000 + i));
+    await s.page.keyboard.press('Enter');
+    kept.push(await s.ex('updateMs'));
+    await s.page.keyboard.press('Control+z');
+    undone.push(await s.ex('updateMs'));
+    await s.page.waitForTimeout(40);
+  }
+  if ((await s.ex('planSteps')) !== 42) throw new Error(`expected 21 writes and 21 undos, the tape has ${await s.ex('planSteps')} steps`);
+  console.log(`writing a plan cell: median ${median(kept).toFixed(2)} ms, ${p95(kept).toFixed(2)} ms (95th percentile); undo: median ${median(undone).toFixed(2)} ms, ${p95(undone).toFixed(2)} ms`);
+  await s.close();
+}
+
+// 4: scrolling a table in which every group is open (83 rows, 35 columns), then the table of all million lines
 async function scroll(emptyCalls, detail) {
   const s = await session({ emptyCalls });
   if (detail) {                                                    // the grand total's lines: a table of a million rows

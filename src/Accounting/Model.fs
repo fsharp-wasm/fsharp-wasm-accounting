@@ -99,6 +99,10 @@ type Recalc = { Cell: string; Changed: int; Reached: int; Ran: int }
 
 type Model =
     { Facts: Facts
+      /// the day of the month of every journal line (`Journal`)
+      Days: byte[]
+      /// "" for the made-up ledger, else what tells the file that was opened from another (`JournalFile.fingerprint`)
+      Source: string
       Pivot: int
       /// the cube as the table shows it: the facts for the two dimensions with the plan written over the Budget measure (a snapshot of `G.Cube` after the last step)
       Cube: Cube
@@ -177,6 +181,12 @@ type Msg =
     | Restore of string
     /// something for the status line that the host knows (the plan could not be saved); "" takes it away
     | Notify of string
+    /// ask the person for a journal file (`Services.OpenFile`)
+    | AskLedger
+    /// the text of the journal file that was chosen
+    | OpenLedger of text: string
+    /// hand the journal as a file to the person (`Services.SaveFile`)
+    | SaveLedger
     /// the caret goes to this place of the line that is being written (a press in it), and with `true` the selection is extended to it (a drag)
     | Caret of int * bool
     | CommitEdit
@@ -189,9 +199,20 @@ type Msg =
     /// a part of the chart was pressed: the names of the data it is about
     | ChartPick of string[]
 
+/// What the program asks of its host (`Cmd.Call`).
+module Services =
+    /// request: what the file dialog offers; the reply is the text of the file that was chosen
+    [<Literal>]
+    let OpenFile = "file.open"
+    /// request: the text of the file to hand to the person
+    [<Literal>]
+    let SaveFile = "file.save"
+
 module Layout =
     let pad = 16.0f
     let titleY = 12.0f
+    /// the buttons beside the heading of the single page
+    let filesY = 8.0f
     let pivotsY = 54.0f
     let measuresY = 98.0f
     /// the bar that shows the plan cell that is selected and the text being typed into it
@@ -337,7 +358,7 @@ module Model =
             { Text = string n; Muted = (n = 0); Left = false }
 
         let detailRow (m: Model) (d: Detail) (i: int) : Grid.Line =
-            { Label = Ledger.dateOf m.Facts d.Entries.[i]; Level = 0; Group = false; Open = false }
+            { Label = Ledger.dateOf m.Facts m.Days.[d.Entries.[i]] d.Entries.[i]; Level = 0; Group = false; Open = false }
 
         let detailCol (m: Model) (c: int) : Grid.Line = { Label = LineColumn.title m.Settings.LineColumns.[c]; Level = 0; Group = false; Open = false }
 
@@ -381,17 +402,16 @@ module Model =
                 Details = []
                 Tab = "pivot" }
 
-    /// A fresh application over `lines` journal lines made from `seed` (a ledger of its own: two seeds are two companies).  `clock` reads milliseconds (the host's `Gfx.now`, a Stopwatch under .NET):
-    /// it times the two steps that cost something.
-    let initWith (lines: int) (seed: uint32) (clock: unit -> float) : Model * Cmd<Msg> =
-        let t0 = clock ()
-        let facts = Ledger.facts lines seed
+    /// The application over a journal that took `genMs` to make or to read.
+    let private over (journal: Journal) (genMs: float) (clock: unit -> float) : Model =
         let t1 = clock ()
-        let g = Planning.create facts Ledger.formulas
+        let g = Planning.create journal.Facts Ledger.formulas
         let cube = g.Cube.Peek
         let t2 = clock ()
         let m =
-            { Facts = facts
+            { Facts = journal.Facts
+              Days = journal.Days
+              Source = ""
               Pivot = 0
               Cube = cube
               G = g
@@ -420,9 +440,16 @@ module Model =
               Costs = None
               Viewport = Vec2.create 1280.0f 800.0f
               Shift = false
-              GenMs = t1 - t0
+              GenMs = genMs
               CubeMs = t2 - t1 }
-        reflow m, Cmd.none
+        reflow m
+
+    /// A fresh application over `lines` journal lines made from `seed` (a ledger of its own: two seeds are two companies).  `clock` reads milliseconds (the host's `Gfx.now`, a Stopwatch under .NET):
+    /// it times the two steps that cost something.
+    let initWith (lines: int) (seed: uint32) (clock: unit -> float) : Model * Cmd<Msg> =
+        let t0 = clock ()
+        let journal = Ledger.journal lines seed
+        over journal (clock () - t0) clock, Cmd.none
 
     /// The ledger of the single-page grid: the seed that its screenshots and tests have always had.
     let init (lines: int) (clock: unit -> float) : Model * Cmd<Msg> = initWith lines 20261123u clock
@@ -452,7 +479,7 @@ module Model =
         match Report.picked m.Facts m.Chart names with
         | Some(dim, node) ->
             let period = Report.period m.Facts.Dimensions.[Ledger.Periods].Tree m.Year
-            { openLines m ("c" + string dim + ":" + string node + ":" + string period) m.Facts.Dimensions.[dim].Tree.Nodes.[node].Label Report.years.[m.Year]
+            { openLines m ("c" + string dim + ":" + string node + ":" + string period) m.Facts.Dimensions.[dim].Tree.Nodes.[node].Label (Report.years m.Facts).[m.Year]
                   (fun () -> Report.lines m.Facts dim node period) with ChartPointer = None }
         | None -> m
 
@@ -750,6 +777,15 @@ module Model =
                 Correcting = None
                 Details = m.Details |> List.map (fun d -> { d with Grid = { d.Grid with Selected = None; Anchor = None } }) }
 
+    /// The ledger of a file in the place of the one that is open: a plan of its own, the page's size and settings kept.
+    let private openLedger (clock: unit -> float) (text: string) (m: Model) : Model =
+        let t0 = clock ()
+        match JournalFile.read text with
+        | Error why -> { m with Notice = "The ledger could not be read: " + why + "." }
+        | Ok journal ->
+            let next = over journal (clock () - t0) clock
+            fit { next with Source = JournalFile.fingerprint text; Viewport = m.Viewport; Settings = m.Settings; Thumb = m.Thumb; Shift = m.Shift }
+
     /// The program's step.  `clock` reads milliseconds: a turn of the table is timed (it builds the cube again, one pass over the lines).
     let update (clock: unit -> float) (m: Model) (msg: Msg) : Model * Cmd<Msg> =
         // whatever else is done closes the list of pivots
@@ -811,4 +847,11 @@ module Model =
             | ShowYear year -> { m with Year = year; ChartPointer = None }
             | ChartPointer at -> { m with ChartPointer = at }
             | ChartPick names -> openPart m names
-        charted next, Cmd.none
+            | OpenLedger text -> openLedger clock text m
+            | AskLedger | SaveLedger -> m
+        let asked =
+            match msg with
+            | AskLedger -> Cmd.call Services.OpenFile ".csv,text/csv" OpenLedger
+            | SaveLedger -> Cmd.call Services.SaveFile (JournalFile.write { Facts = m.Facts; Days = m.Days }) (fun _ -> Notify "")
+            | _ -> Cmd.none
+        charted next, asked

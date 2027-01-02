@@ -29,13 +29,19 @@ let Lines = 1000000
 type Page() =
     let text = CanvasTextEngine() :> ITextEngine
     let host = CanvasHost text
-    let app = App.create text Lines Gfx.now
+    // the plan is kept in the store that the address asks for (the browser's storage unless it says another): see `Keep.plan`.  A ledger that is opened has a plan of its own, so what waits is
+    // written before the file's text is handed on.
+    let mutable leaving : unit -> unit = ignore
+    let app =
+        App.create text Lines Gfx.now
+            { Save = fun name csv -> Browser.Files.download name "text/csv" csv
+              Open = fun accept got -> Browser.Files.pick accept (fun _ text -> leaving (); got text) }
     let mutable seen = -1
     // what the address sets of a ledger: `?keyboard=second-tap&columns=actual` (see `Settings`)
     do app.Dispatch(Configure(Settings.ofQuery Browser.Location.queryParam))
 
-    // the plan is kept in the store that the address asks for (the browser's storage unless it says another): see `Keep.plan`
     let keep = Keep.plan (Browser.Stores.ofLocation "accounting/") "plan" app
+    do leaving <- keep.Leave
 
     member _.App = app
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)

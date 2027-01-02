@@ -140,7 +140,7 @@ module View =
     let private figure (m: Model) : Figure =
         let measure = if m.Measure = 1 then 1 else 0
         let period = Report.period m.Facts.Dimensions.[Ledger.Periods].Tree m.Year
-        let title (what: string) = what + " · " + Model.measureName measure + " · " + Report.years.[m.Year]
+        let title (what: string) = what + " · " + Model.measureName measure + " · " + (Report.years m.Facts).[m.Year]
         match m.Chart with
         | Flow -> Flow.sankey (title "Money flow") (Report.flow m.G.Accounts.Peek measure period)
         | Accounts ->
@@ -150,9 +150,10 @@ module View =
             let costs = match m.Costs with Some(_, built) -> built | None -> Report.costs m.Facts
             let places =
                 Report.places costs measure period
-                |> Array.mapi (fun i (name, cost) ->
-                    let lon, lat = Ledger.centreLocations.[i]
-                    { Name = name; At = { Lon = lon; Lat = lat }; Value = cost })
+                |> Array.choose (fun (name, cost) ->
+                    Ledger.centreLocations
+                    |> Array.tryFind (fun (n, _) -> n = name)
+                    |> Option.map (fun (_, (lon, lat)) -> { Name = name; At = { Lon = lon; Lat = lat }; Value = cost }))
             Atlas.create (title "Costs by place") (world.Force()) |> Atlas.places places |> Atlas.figure
 
     /// The charts, in the room of the table: which chart and which year, and the chart in what is left.  A press on a part opens its lines.
@@ -162,7 +163,7 @@ module View =
             Segmented.view ui id name [ for i in 0 .. texts.Length - 1 -> { Segmented.Text = texts.[i]; Chosen = (i = chosen); Choose = fun () -> choose i } ]
         let which, whichW =
             choice "chart" "Chart" (Report.charts |> Array.findIndex (fun (c, _) -> c = m.Chart)) (fun i -> ui.Send(ShowChart(fst Report.charts.[i]))) (Array.map snd Report.charts)
-        let year, yearW = choice "year" "Year" m.Year (fun i -> ui.Send(ShowYear i)) Report.years
+        let year, yearW = choice "year" "Year" m.Year (fun i -> ui.Send(ShowYear i)) (Report.years m.Facts)
         // side by side where there is room, one below the other on a narrow page
         let beside = whichW + th.Gap + yearW <= w
         // under a finger what is hit is higher than what is drawn: the rows keep that apart
@@ -318,6 +319,18 @@ module View =
         | Some("grid" | "cell-edit" | "formula-edit") when writing () -> 1
         | _ -> 0
 
-    /// The single-page grid: the page under its own heading, and the keys of the table.
+    /// Open a journal from a file, and save the one that is open: at the right of the heading, with their words where there is room beside it, else as two icons.
+    let private files (ui: Ui<Msg>) (title: string) (width: float32) : Scene =
+        let th = ui.Theme
+        let items = [ "ledger-open", "Open a ledger", Lucide.folderOpen, AskLedger; "ledger-save", "Save the ledger", Lucide.download, SaveLedger ]
+        let worded = items |> List.map (fun (id, text, _, msg) -> (id, text, false, (fun () -> ui.Send msg)))
+        let wordedW = buttonsWidth ui worded
+        if Layout.pad * 3.0f + Ui.textWidth ui (th.FontSize + 10.0f) title + wordedW <= width then buttons ui (width - Layout.pad - wordedW) Layout.filesY worded
+        else
+            let tools = items |> List.map (fun (id, text, g, msg) -> Toolbar.item id text (icon g) true (fun () -> ui.Send msg))
+            shift (width - Layout.pad - Toolbar.width ui tools) Layout.filesY (Toolbar.view ui "files" "The ledger as a file" tools)
+
+    /// The single-page grid: the page under its own heading, the ledger's file actions, and the keys of the table.
     let view (ui: Ui<Msg>) (size: Vec2) (m: Model) : Scene =
-        Ui.rootText ui (fun k -> ui.Send(Key k)) (fun t -> ui.Send(Key t)) (page ui "Accounting grid" size m)
+        let title = "Accounting grid"
+        Ui.rootText ui (fun k -> ui.Send(Key k)) (fun t -> ui.Send(Key t)) (Group [ page ui title size m; files ui title size.X ])

@@ -15,13 +15,24 @@ module App =
           Fit = fun size m -> if size.X <> m.Viewport.X || size.Y <> m.Viewport.Y then Some(Resize size) else None
           View = fun ui size m -> View.view ui size m }
 
-    /// The same page as a program of the one Elmish loop (`FSharp.Wasm.Elmish`): the model and its update as they are, with the command that `Model.update` returns (none today) kept instead of dropped.
+    /// The same page as a program of the one Elmish loop (`FSharp.Wasm.Elmish`): the model and its update as they are, with the commands that `Model.update` returns.
     let core (lines: int) (clock: unit -> float) : FSharp.Wasm.Elmish.Program<Model, Msg> =
         { Init = fun () -> Model.init lines clock
           Update = Model.update clock
           Subscribe = fun _ -> [] }
 
+    /// What the host does for the application: hand a file to the person, and ask them for one (its text comes later).
+    type Files =
+        { Save: string -> string -> unit
+          Open: string -> (string -> unit) -> unit }
+
+    let private perform (files: Files) (dispatch: Msg -> unit) (cmd: FSharp.Wasm.Elmish.Cmd<Msg>) : unit =
+        for c in FSharp.Wasm.Elmish.Cmd.flatten cmd do
+            match c with
+            | FSharp.Wasm.Elmish.Call(Services.OpenFile, accept, reply) -> files.Open accept (reply >> dispatch)
+            | FSharp.Wasm.Elmish.Call(Services.SaveFile, text, _) -> files.Save "ledger.csv" text
+            | _ -> failwith (sprintf "unhandled command (%d asked)" (List.length (FSharp.Wasm.Elmish.Cmd.asked c)))
+
     /// A host for a ledger of `lines` journal lines.  What the last message cost is `LastUpdateMs` (opening the lines behind a cell is one pass over the journal; turning the table builds the cube again).
-    /// A command is a fault here until the page asks one: there is nothing that performs it.
-    let create (text: ITextEngine) (lines: int) (clock: unit -> float) : Host<Model, Msg> =
-        Host.ofCore text (program clock) (core lines clock) (fun _ cmd -> failwith (sprintf "unhandled command (%d asked)" (List.length (FSharp.Wasm.Elmish.Cmd.asked cmd)))) clock
+    let create (text: ITextEngine) (lines: int) (clock: unit -> float) (files: Files) : Host<Model, Msg> =
+        Host.ofCore text (program clock) (core lines clock) (perform files) clock

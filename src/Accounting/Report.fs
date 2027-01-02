@@ -13,7 +13,10 @@ module Report =
 
     let charts : (Chart * string)[] = [| Flow, "Money flow"; Accounts, "Accounts"; Places, "Places" |]
 
-    let years : string[] = Array.append [| "Both years" |] (Array.init Ledger.years (fun y -> string (Ledger.firstYear + y)))
+    /// What can be chosen as the year: all of them, or one.
+    let years (facts: Facts) : string[] =
+        let years = Ledger.years facts
+        Array.append [| if years.Length = 2 then "Both years" else "All years" |] years
 
     /// The node of the periods for a choice of `years`: the total, or the year.
     let period (periods: Hierarchy) (year: int) : int = if year = 0 then 0 else periods.Nodes.[0].Children.[year - 1]
@@ -28,7 +31,7 @@ module Report =
         let mutable spent = 0.0
         for c in tree.Nodes.[0].Children do
             let cls = tree.Nodes.[c]
-            if Ledger.isRevenue cls.Lo then
+            if Cube.value cube 0 c 0 > 0.0 then
                 for g in cls.Children do
                     let v = value g
                     income <- income + v
@@ -51,7 +54,8 @@ module Report =
         let account = facts.Dimensions.[Ledger.Accounts].Leaf
         let centre = facts.Dimensions.[Ledger.Centres]
         let month = facts.Dimensions.[Ledger.Periods]
-        let values = facts.Values |> Array.map (Array.mapi (fun i v -> if Ledger.isRevenue account.[i] then 0.0 else -v))
+        let revenue = Ledger.revenue facts
+        let values = facts.Values |> Array.map (Array.mapi (fun i v -> if revenue.[account.[i]] then 0.0 else -v))
         Cube.build centre.Tree month.Tree facts.Measures [||] centre.Leaf month.Leaf values
 
     /// Every cost centre with its costs.
@@ -76,4 +80,5 @@ module Report =
         if dim <> Ledger.Centres then found
         else
             let account = facts.Dimensions.[Ledger.Accounts].Leaf
-            found |> Array.filter (fun i -> not (Ledger.isRevenue account.[i]))
+            let revenue = Ledger.revenue facts
+            found |> Array.filter (fun i -> not revenue.[account.[i]])
