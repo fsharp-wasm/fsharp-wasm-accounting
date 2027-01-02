@@ -1,6 +1,7 @@
 // End-to-end: the accounting grid, compiled from F# to WasmGC (dist/AccountingGrid.wasm), runs in a real Chromium.  It draws everything on one canvas, so it is driven by
 // pointer, wheel and key events at canvas coordinates; what it holds is read from the counts the module exports, and what it shows from the canvas.
 //   bash build/build.sh && node tests/e2e/grid.mjs
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, launch, checker } from '@fsharp-wasm/runtime/testing';
 
@@ -352,6 +353,24 @@ try {
   await tablet.swipe([500, 480], [500, 320]);
   check('on a touch screen as wide as a desk a swipe scrolls the table too', (await tablet.held('offsetY')) > 100 && (await tablet.held('selectedRow')) === -1, `${await tablet.held('offsetY')} ${await tablet.held('selectedRow')}`);
   await tablet.context.close();
+  // the ledger as a file: one that is opened takes the place of the made-up one, and is saved again line for line
+  const columns = 'account,cost centre,date,amount,budget';
+  const journal = [columns, 'Income:Sales:400 Goods,North:Kiel,2030-01-31,1000.5,900', 'Spend:Rent:620 Office,North:Kiel,2030-02-01,-200,-210.25', ''].join('\r\n');
+  const choosing = page.waitForEvent('filechooser', { timeout: 120000 });             // listened for long before the click: asked for with it, the dialog can be missed
+  await page.reload();
+  await page.waitForFunction(() => window.__module?.exports?.lines, null, { timeout: 60000 });
+  await page.waitForTimeout(800);
+  const page1 = await page.locator('#gfx').boundingBox();
+  const button = (fromRight) => [page1.x + page1.width - fromRight, page1.y + 24];       // "Open a ledger" and "Save the ledger", beside the heading
+  await page.mouse.click(...button(217));
+  await (await choosing).setFiles({ name: 'ledger.csv', mimeType: 'text/csv', buffer: Buffer.from(journal) });
+  await page.waitForFunction(() => window.__module.exports.lines() === 2, null, { timeout: 10000 }).catch(() => {});
+  check('a file that is opened is the ledger: its two lines and their budget', (await ex('lines')) === 2 && Math.abs((await ex('budgetTotal')) - 689.75) < 1e-9, `${await ex('lines')} ${await ex('budgetTotal')}`);
+  if (shot) await page.screenshot({ path: `${shot}/grid-opened.png` });
+  const downloading = page.waitForEvent('download');
+  await page.mouse.click(...button(82));
+  const saved = readFileSync(await (await downloading).path(), 'utf8');
+  check('and saved it is the same file', saved === journal, JSON.stringify(saved));
   check('no errors in the page console', errors.length === 0, errors.join(' | '));
 } finally { await browser.close(); server.close(); }
 const failed = failures();

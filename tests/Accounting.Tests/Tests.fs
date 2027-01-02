@@ -11,6 +11,7 @@ open Wasmecto
 open Accounting
 
 let private clock () = 0.0
+let private noFiles : App.Files = { Save = (fun _ _ -> ()); Open = (fun _ _ -> ()) }
 let private lines = 20000
 let private init () = fst (Model.init lines clock)
 let private send (msgs: Msg list) (m: Model) = msgs |> List.fold (fun m msg -> fst (Model.update clock m msg)) m
@@ -49,7 +50,7 @@ let ledger =
         testCase "dates are real: a year of the ledger, a month from 1 to 12, a day from 1 to 28" <| fun () ->
             let f = Ledger.facts 2000 5u
             for i in 0 .. f.Count - 1 do
-                let d = Ledger.dateOf f i
+                let d = Ledger.dateOf f 7uy i
                 let year = int (d.Substring(0, 4))
                 let month = int (d.Substring(5, 2))
                 let day = int (d.Substring(8, 2))
@@ -143,7 +144,7 @@ let model =
             let d = m.Details.Head
             Expect.equal m.Settings.LineColumns.Length 5 "five columns"
             let first = d.Entries.[0]
-            Expect.equal (Model.Table.detailRow m d 0).Label (Ledger.dateOf m.Facts first) "the date is the row's"
+            Expect.equal (Model.Table.detailRow m d 0).Label (Ledger.dateOf m.Facts m.Days.[first] first) "the date is the row's"
             Expect.equal (Model.Table.detailCell m d 0 3).Text (Format.amount m.Facts.Values.[0].[first]) "actual"
             Expect.equal (Model.Table.detailCell m d 0 4).Text (Format.amount m.Facts.Values.[1].[first]) "budget"
             Expect.isTrue (Model.Table.detailCell m d 0 0).Left "text is set at the left"
@@ -498,7 +499,7 @@ let scene =
     testList "Scene" [
         testCase "the page is built: a table with its name and the selected cell, a strip of tabs, the buttons" <| fun () ->
             let text = TextEngine.approximate
-            let app = App.create text 5000 clock
+            let app = App.create text 5000 clock noFiles
             let build () = app.Build(0.0f, Vec2.create 1280.0f 800.0f)
             let nodes = SemanticTree.walk (build ())
             let grid = nodes |> Array.find (fun s -> s.Role = Role.Grid)
@@ -514,14 +515,14 @@ let scene =
             Expect.equal tabs.Length 4 "the pivot, the history, the charts and the lines of the cell"
             Expect.isTrue (tabs |> Array.exists (fun s -> s.Selected && s.Name <> "Pivot")) "the new tab is the one on show"
         testCase "the History tab is a table of its own, and builds with no step on the tape too" <| fun () ->
-            let app = App.create TextEngine.approximate 5000 clock
+            let app = App.create TextEngine.approximate 5000 clock noFiles
             let build () = SemanticTree.walk (app.Build(0.0f, Vec2.create 1280.0f 800.0f))
             app.Dispatch(Select "history")
             let empty = build () |> Array.find (fun s -> s.Role = Role.Grid)
             Expect.stringContains empty.Name "History of the plan" "named"
             Expect.isTrue (build () |> Array.exists (fun s -> s.Role = Role.Tab && s.Name = "History" && s.Selected)) "the History tab is selected"
         testCase "a canvas of another size is told to the model" <| fun () ->
-            let app = App.create TextEngine.approximate 1000 clock
+            let app = App.create TextEngine.approximate 1000 clock noFiles
             app.Build(0.0f, Vec2.create 900.0f 600.0f) |> ignore
             Expect.equal app.Model.Viewport (Vec2.create 900.0f 600.0f) "the size"
     ]
@@ -591,7 +592,7 @@ let charts =
             let next = m |> send [ GridState(m.Tab, { Grid.start with Selected = Some(0, 3) }); Key "0"; Key "Enter"; Select "charts" ]
             Expect.approxEqual (spent next) (before + amount) 1e-4 "a line of costs set to nothing is gone from the costs"
         testCase "the charts are built on the page: the choices, the years, and a press on the treemap opens lines" <| fun () ->
-            let app = App.create TextEngine.approximate 5000 clock
+            let app = App.create TextEngine.approximate 5000 clock noFiles
             let window = Vec2.create 1280.0f 800.0f
             app.Dispatch(Select "charts")
             for chart, _ in Report.charts do
@@ -606,7 +607,7 @@ let charts =
             Expect.equal app.Model.Details.Length 1 "the lines of the account under the pointer"
             Expect.equal app.Model.Tab app.Model.Details.Head.Id "on show"
         testCase "the choices fit a phone, one below the other" <| fun () ->
-            let app = App.create TextEngine.approximate 1000 clock
+            let app = App.create TextEngine.approximate 1000 clock noFiles
             let window = Vec2.create 390.0f 800.0f
             app.Dispatch(Select "charts")
             let scene = app.Build(0.0f, window)
@@ -616,7 +617,7 @@ let charts =
             Expect.isTrue (year.Y >= which.Y + which.H) "below"
             Expect.isTrue (which.X + which.W <= window.X && year.X + year.W <= window.X) "inside the window"
         testCase "a narrow page has its pivot in a list and its measures in one frame, inside the window" <| fun () ->
-            let app = App.create TextEngine.approximate 1000 clock
+            let app = App.create TextEngine.approximate 1000 clock noFiles
             let window = Vec2.create 390.0f 800.0f
             let shown () =
                 SemanticTree.collect (Resolve.resolve TextEngine.approximate 10000.0f (app.Build(0.0f, window)))
@@ -634,7 +635,7 @@ let charts =
             app.Dispatch(SetMeasure 1)
             Expect.isFalse app.Model.PivotMenu "anything else that is done closes it"
         testCase "the narrowest phone has its measures under short names" <| fun () ->
-            let app = App.create TextEngine.approximate 1000 clock
+            let app = App.create TextEngine.approximate 1000 clock noFiles
             let window = Vec2.create 320.0f 640.0f
             let nodes = SemanticTree.collect (Resolve.resolve TextEngine.approximate 10000.0f (app.Build(0.0f, window)))
             let measures = nodes |> Array.find (fun n -> n.Info.Role = Role.TabList && n.Info.Name = "Measure")
@@ -666,7 +667,7 @@ let private correctTo (r: int) (text: string) (m: Model) : Model = m |> linesTab
 let correcting =
     testList "Ledger lines" [
         testCase "a finger has buttons for what it has no key for: keep and cancel while writing, undo after a step" <| fun () ->
-            let page = App.create TextEngine.approximate 3000 clock
+            let page = App.create TextEngine.approximate 3000 clock noFiles
             let tools () =
                 SemanticTree.walk (page.Build(0.0f, Vec2.create 390.0f 800.0f)) |> Array.choose (fun s -> if s.Role = Role.Button && (s.Id.StartsWith "edit/" || s.Id.StartsWith "steps/") then Some(s.Id, s.Disabled) else None) |> List.ofArray
             page.Dispatch(SetMeasure 1)
@@ -1439,7 +1440,7 @@ let keeping =
             Expect.isTrue (match high with Ok l -> l.Space.Next > 6 | Error _ -> false) "the next id is past every id that is used"
         testCase "the plan of the page is kept through a store: written while it changes, taken again by a fresh page, and a refused text is kept" <| fun () ->
             let store = FSharp.Wasm.Store.Store.memory ()
-            let app1 = App.create TextEngine.approximate 5000 clock
+            let app1 = App.create TextEngine.approximate 5000 clock noFiles
             let keep1 = Keep.plan store "plan" app1
             keep1.Open()
             app1.Dispatch(Fold true); app1.Dispatch(SetMeasure 1)
@@ -1448,7 +1449,7 @@ let keeping =
             app1.Dispatch(BeginEdit(Some "321")); app1.Dispatch(CommitEdit)
             settle keep1.Frame
             Expect.equal keep1.Writes 1 "written once"
-            let app2 = App.create TextEngine.approximate 5000 clock
+            let app2 = App.create TextEngine.approximate 5000 clock noFiles
             let keep2 = Keep.plan store "plan" app2
             keep2.Open()
             Expect.equal (Planning.source app2.Model.G 0 0) "321" "the cell is back"
@@ -1456,7 +1457,7 @@ let keeping =
             settle keep2.Frame
             Expect.equal keep2.Writes 0 "opening is no change"
             storeAnswer (store.Save "plan" "{\"kind\":\"accounting.plan\",\"version\":9,\"body\":{}}") |> ignore
-            let app3 = App.create TextEngine.approximate 5000 clock
+            let app3 = App.create TextEngine.approximate 5000 clock noFiles
             (Keep.plan store "plan" app3).Open()
             Expect.stringContains app3.Model.Notice "kept as plan.refused" "told in the status line"
             Expect.isTrue (storeAnswer (store.Load "plan.refused") |> (fun r -> match r with Ok(Some t) -> t.Contains "9" | _ -> false)) "and kept"
@@ -1543,7 +1544,7 @@ let desktop =
 let coreHost =
     testList "Host over the one Elmish loop" [
         testCase "the page as a core program: the host takes the same steps as Model.update, and what Init made is its model" <| fun () ->
-            let host = App.create TextEngine.approximate lines clock
+            let host = App.create TextEngine.approximate lines clock noFiles
             let msgs = [ Resize(Vec2.create 900.0f 700.0f) ]
             Expect.equal host.Model.Viewport (init ()).Viewport "the model of Init"
             msgs |> List.iter host.Dispatch
@@ -1551,4 +1552,132 @@ let coreHost =
             Expect.equal host.Version 1 "one message, counted"
     ]
 
-let suites = [ coreHost; ledger; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene; charts ]
+// ── the journal as a file: written, read, opened in the place of the made-up ledger ──
+
+/// A small ledger of another company: two classes, semicolons and decimal commas, German dates, no cost centre on the last line.
+let private foreign =
+    "Account;Cost centre;Date;Amount;Budget\r\n"
+    + "Income:Sales:400 Goods;North:Kiel;31.01.2030;1000,50;900\r\n"
+    + "Spend:Rent:620 Office;North:Kiel;01.02.2030;-200;-210,25\r\n"
+    + "Spend:Rent:610 Yard;South:Ulm;2031-03-05;-50;\r\n"
+    + "\"Income:Sales:400 Goods\";;2031-12-31;10;0\r\n"
+
+let private read (text: string) : Journal =
+    match JournalFile.read text with
+    | Ok journal -> journal
+    | Error why -> failwith why
+
+let private refused (text: string) : string =
+    match JournalFile.read text with
+    | Ok _ -> failwith ("read: " + text)
+    | Error why -> why
+
+/// Every number of the four tables with every node, as its labels and its value: what a ledger shows, whatever order its groups come in.
+let private shown (journal: Journal) : (string * float) list =
+    let facts = journal.Facts
+    let path (tree: Hierarchy) (n: int) =
+        let rec up (n: int) = if n <= 0 then "" else up tree.Nodes.[n].Parent + "/" + tree.Nodes.[n].Label
+        up n
+    [ for p in Pivots.all do
+        let g = Planning.create facts Ledger.formulas
+        Planning.turn g p.RowDim p.ColDim
+        let cube = g.Cube.Peek
+        for r in 0 .. cube.RowTree.Nodes.Length - 1 do
+            for c in 0 .. cube.ColTree.Nodes.Length - 1 do
+                for measure in 0 .. 1 -> p.Title + path cube.RowTree r + " | " + path cube.ColTree c + " | " + string measure, Cube.value cube measure r c ]
+    |> List.sortWith (fun (a, _) (b, _) -> compare a b)
+
+let journalFile =
+    testList "Journal file" [
+        testCase "a generated ledger written and read is the same ledger: every line, and every total of every table" <| fun () ->
+            let made = Ledger.journal 3000 7u
+            let back = read (JournalFile.write made)
+            Expect.equal back.Facts.Count 3000 "the lines"
+            Expect.equal back.Days made.Days "the days"
+            Expect.equal back.Facts.Values made.Facts.Values "the amounts, to the bit"
+            Expect.equal back.Facts.Dimensions.[Ledger.Accounts].Leaf made.Facts.Dimensions.[Ledger.Accounts].Leaf "the accounts, in the order of their numbers"
+            Expect.equal back.Facts.Dimensions.[Ledger.Periods].Leaf made.Facts.Dimensions.[Ledger.Periods].Leaf "the months"
+            List.iter2 (fun (k, v) (k2, v2) -> Expect.equal k2 k "the same places"; Expect.approxEqual v2 v 1e-6 k) (shown made) (shown back)
+        testCase "semicolons, decimal commas, German dates, a quoted field, and what is left out" <| fun () ->
+            let j = read foreign
+            let f = j.Facts
+            Expect.equal f.Count 4 "lines"
+            Expect.equal f.Values.[0] [| 1000.5; -200.0; -50.0; 10.0 |] "booked"
+            Expect.equal f.Values.[1] [| 900.0; -210.25; 0.0; 0.0 |] "planned; none is zero"
+            Expect.equal [ for i in 0 .. 3 -> Ledger.dateOf f j.Days.[i] i ] [ "2030-01-31"; "2030-02-01"; "2031-03-05"; "2031-12-31" ] "the dates"
+            Expect.equal [ for i in 0 .. 3 -> Ledger.leafLabel f Ledger.Centres f.Dimensions.[Ledger.Centres].Leaf.[i] ] [ "Kiel"; "Kiel"; "Ulm"; "Unassigned" ] "the centres"
+            Expect.equal (Ledger.years f) [| "2030"; "2031" |] "whole years of months"
+            Expect.equal f.Dimensions.[Ledger.Periods].Tree.Leaves 24 "the months of both"
+            Expect.equal [ for a in 0 .. 2 -> Ledger.leafLabel f Ledger.Accounts a ] [ "400 Goods"; "610 Yard"; "620 Office" ] "by number"
+            Expect.equal (Ledger.revenue f) [| true; false; false |] "income is what is booked positive"
+        testCase "what is no journal says why, with the line" <| fun () ->
+            Expect.stringContains (refused "") "no lines" "empty"
+            Expect.stringContains (refused "a,b\n1,2\n") "names the columns" "another table"
+            let head = "account,date,amount\n"
+            Expect.stringContains (refused (head + "A:b,2030-02-30,1\n")) "line 2 has no date" "a day that no calendar has"
+            Expect.stringContains (refused (head + "A:b,2030-01-01,1\nA:b,2030-01-01,1.000,5\n")) "line 3 has more columns" "a thousands separator that is not in quotes is not read as another amount"
+            Expect.stringContains (refused (head + "A:b,2030-01-01,much\n")) "line 2 has no amount" "no number"
+            Expect.stringContains (refused (head + "A:b,2030-01-01\n")) "fewer columns" "a short line"
+            Expect.stringContains (refused (head + "A,2030-01-01,1\n")) "fewer than 2 levels" "an account with no class"
+            Expect.stringContains (refused (head + "A:b,2030-01-01,1\nA:b:c,2030-01-01,1\n")) "accounts under it" "lines on a group"
+            Expect.stringContains (refused (head + "A::b,2030-01-01,1\n")) "empty name" "a level with no name"
+            Expect.stringContains (refused (head + "A:b,1930-01-01,1\nA:b,2030-01-01,1\n")) "from 1930 to 2030" "a mistyped year"
+        testCase "opening a file puts its ledger in the place of the made-up one; one that cannot be read changes nothing but the status line" <| fun () ->
+            let m0 = init ()
+            let m = m0 |> send [ Resize(Vec2.create 900.0f 600.0f); SetMeasure 1; OpenLedger foreign ]
+            Expect.equal m.Facts.Count 4 "its lines"
+            Expect.equal (labelsOf m) [ "Total"; "Income"; "Sales"; "Spend"; "Rent" ] "its chart"
+            Expect.equal m.Viewport (Vec2.create 900.0f 600.0f) "the page is the size it was"
+            Expect.equal (m.Measure, m.Steps, m.Notice) (0, 0, "") "a fresh ledger"
+            Expect.notEqual m.Source "" "known by its text"
+            Expect.equal (Report.years m.Facts) [| "Both years"; "2030"; "2031" |] "the years that can be chosen"
+            let flow = Report.flow m.G.Accounts.Peek 0 0
+            Expect.equal flow.Weights.Length 4 "a group of income, a class of costs and its group, and what is left"
+            let bad = m0 |> send [ OpenLedger "no journal" ]
+            Expect.stringContains bad.Notice "could not be read" "told"
+            Expect.equal (bad.Facts.Count, bad.Source) (m0.Facts.Count, "") "as it was"
+        testCase "the program asks its host for a file, and hands it one" <| fun () ->
+            let m = init () |> send [ OpenLedger foreign ]
+            let asked msg = snd (Model.update clock m msg) |> FSharp.Wasm.Elmish.Cmd.asked
+            Expect.equal (asked AskLedger) [ FSharp.Wasm.Elmish.AskedCall(Services.OpenFile, ".csv,text/csv") ] "a file"
+            match asked SaveLedger with
+            | [ FSharp.Wasm.Elmish.AskedCall(service, text) ] ->
+                Expect.equal service Services.SaveFile "to be saved"
+                Expect.equal (read text).Facts.Values m.Facts.Values "the ledger that is open"
+            | other -> failwith (sprintf "%A" other)
+            let saved = System.Collections.Generic.List<string * string>()
+            let app = App.create TextEngine.approximate 100 clock { Save = (fun name text -> saved.Add((name, text))); Open = (fun _ got -> got foreign) }
+            app.Dispatch(AskLedger)
+            Expect.equal app.Model.Facts.Count 4 "the host answered"
+            app.Dispatch(SaveLedger)
+            Expect.equal [ for name, _ in saved -> name ] [ "ledger.csv" ] "the host was handed the file"
+        testCase "the plan of an opened ledger is kept under its own key, and the same file brings it back" <| fun () ->
+            let store = FSharp.Wasm.Store.Store.memory ()
+            let page () =
+                let app = App.create TextEngine.approximate 5000 clock noFiles
+                let keep = Keep.plan store "plan" app
+                keep.Open()
+                app, keep
+            let write (app: Host<Model, Msg>) (text: string) =
+                app.Dispatch(Fold true); app.Dispatch(SetMeasure 1)
+                let m = app.Model
+                app.Dispatch(GridState("pivot", { m.Main with Selected = Some(placeOf m.Cube.RowTree m.Rows 0, placeOf m.Cube.ColTree m.Cols 0); Anchor = None }))
+                app.Dispatch(BeginEdit(Some text)); app.Dispatch(CommitEdit)
+            let app, keep = page ()
+            write app "321"
+            settle keep.Frame
+            let made = match storeAnswer (store.Load "plan") with Ok(Some t) -> t | other -> failwith (sprintf "%A" other)
+            keep.Leave()
+            app.Dispatch(OpenLedger foreign)
+            settle keep.Frame
+            write app "77"
+            settle keep.Frame
+            Expect.equal (storeAnswer (store.Load "plan")) (Ok(Some made)) "the plan of the made-up ledger is as it was"
+            let again, keepAgain = page ()
+            Expect.approxEqual (budget again.Model 0 0) 321.0 1e-9 "the fresh page has the made-up ledger's plan"
+            again.Dispatch(OpenLedger foreign)
+            settle keepAgain.Frame
+            Expect.approxEqual (Cube.leaf again.Model.Cube 1 0 0) 77.0 1e-9 "and the file its own"
+    ]
+
+let suites = [ coreHost; ledger; journalFile; workspace; workbench; model; plan; correcting; persistence; keeping; desktop; scene; charts ]

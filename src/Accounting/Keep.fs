@@ -12,15 +12,37 @@ module Keep =
     let private quietMs : float = 400.0
     let private longestMs : float = 4000.0
 
-    /// The plan of the single page, kept under `key`: the log of its steps (`PlanLog`), taken again on a fresh plan when the page is opened.
-    let plan (store: Store) (key: string) (app: Host<Model, Msg>) : Document =
-        Document(store, key, "plan", quietMs, longestMs,
-                 (fun () -> app.Model.Logged),
-                 (fun () -> PlanLog.encode (List.rev app.Model.Log)),
-                 (fun text ->
-                     app.Dispatch(Restore text)
-                     if app.Model.Notice = "" then Ok() else Error app.Model.Notice),
-                 (fun text -> app.Dispatch(Notify text)))
+    /// The plan of the single page: the log of its steps (`PlanLog`), taken again on a fresh plan when the page is opened.  The made-up ledger keeps it under `key`, a ledger of a file under
+    /// `key/<its fingerprint>`, so that the same file brings its plan back and no plan is written over another ledger.  Call `Leave` before the ledger is changed: it writes what waits.
+    type PlanKeeper(store: Store, key: string, app: Host<Model, Msg>) =
+        let document (source: string) =
+            Document(store, (if source = "" then key else key + "/" + source), "plan", quietMs, longestMs,
+                     (fun () -> app.Model.Logged),
+                     (fun () -> PlanLog.encode (List.rev app.Model.Log)),
+                     (fun text ->
+                         app.Dispatch(Restore text)
+                         if app.Model.Notice = "" then Ok() else Error app.Model.Notice),
+                     (fun text -> app.Dispatch(Notify text)))
+
+        let mutable source = app.Model.Source
+        let mutable current = document source
+
+        member _.Open() : unit = current.Open()
+        member _.Writes : int = current.Writes
+
+        /// Call it on every frame, with the time.
+        member _.Frame(nowMs: float) : unit =
+            if app.Model.Source <> source then
+                source <- app.Model.Source
+                current <- document source
+                current.Open()
+            current.Frame nowMs
+
+        /// What waits is written now (the page is hidden or closed, or another ledger is about to be opened).
+        member _.Leave() : unit =
+            if app.Model.Source = source then current.Leave()
+
+    let plan (store: Store) (key: string) (app: Host<Model, Msg>) : PlanKeeper = PlanKeeper(store, key, app)
 
     /// The workbench: its arrangement (the tree of projects, the open books and the one on show) as one document, and the plan of each book that is open as a document of its own
     /// (`plan/<id>`), made when the book is opened and written once more when it is closed.  What a project's plan is when its book is opened again is what was saved, not the ledger as it
