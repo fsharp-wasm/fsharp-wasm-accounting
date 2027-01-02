@@ -65,18 +65,19 @@ click on the project again shows it; closing a tab closes the book, not the proj
 
 ## What it costs
 
-Measured 2026-11-24 in a headless Chromium **without a GPU** (software rasterisation; `node tests/perf/grid.mjs`, three runs, the figures are medians of the best-agreeing run), on the
-machine this was developed on. A GPU draws faster; compare before and after on one machine, not across machines.
+Measured 2027-01-02 in a headless Chromium **without a GPU** (software rasterisation; `node tests/perf/grid.mjs`, three runs, the figures are those of the two that agree), on the
+four-core machine this was developed on. A GPU draws faster; compare before and after on one machine, not across machines.
 
 | | |
 |---|---|
-| making the million lines (an account, a cost centre, a month, an amount, a budget) | 37 ms |
-| turning the table: the cube built again from all million lines | 4 to 5 ms |
+| making the million lines (an account, a cost centre, a month, an amount, a budget) | 30 ms |
+| turning the table: the cube built again from all million lines | 4 ms |
 | the lines behind one cell | 4 ms |
-| the lines behind the grand total, all million of them, found | 11 to 27 ms |
-| a frame while scrolling the pivot table (83 rows × 35 columns open): the callback | 2.3 ms median, 3.3 ms at the 95th percentile; 0.6 ms of it is the module, the rest the browser's Canvas 2D |
-| a frame while scrolling the million lines (a table of 1 000 000 rows) | 1.8 ms median, 3.1 ms at the 95th percentile; 0.5 ms the module's |
-| the module | 213 KB, uncompressed |
+| the lines behind the grand total, all million of them, found | 9 to 13 ms |
+| a number kept in a plan cell (every group open): the module's update, with its totals and formulas | 0.1 ms median, 0.2 ms at the 95th percentile; undo the same (0.1 ms is the step of the browser's clock) |
+| a frame while scrolling the pivot table (83 rows × 35 columns open): the callback | 2.3 ms median, 3.1 ms at the 95th percentile; 1.0 ms of it is the module, the rest the browser's Canvas 2D |
+| a frame while scrolling the million lines (a table of 1 000 000 rows) | 1.8 ms median, 2.5 ms at the 95th percentile; 0.9 ms the module's |
+| the module | 1.4 MB, 400 KB gzipped: 503 KB code, 431 KB data, 387 KB names of functions (`fsharp-wasm --stripNames` leaves those out: 1.07 MB, 278 KB gzipped) |
 
 Why it is fast: a hierarchy is a tree over ordered leaves, so every group is a **contiguous range**, and the cube keeps its matrix of leaves as **prefix sums**: the total of any group of rows over any
 group of columns is four reads, however large the groups are. Turning the table is one pass over the lines. The grid draws only what is in its window, so a table of a million rows

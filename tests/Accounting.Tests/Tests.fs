@@ -218,6 +218,17 @@ let plan =
             let c = placeOf m.Cube.ColTree m.Cols 0
             Expect.stringStarts (Model.Table.cell m r c).Text "• " "a number that was typed is marked"
             Expect.isTrue (Model.Plan.leafAt m r c |> Option.isSome) "it is a cell of the plan"
+        testCase "a written leaf moves every total that contains it by the difference and no other number of the table; undo brings every number back" <| fun () ->
+            let m0 = planModel ()
+            let account, period = 7, 5
+            let numbers (m: Model) = [| for r in m.Rows do for c in m.Cols -> Cube.value m.Cube 1 r c |]
+            let contains (tree: Hierarchy) (node: int) (leaf: int) = tree.Nodes.[node].Lo <= leaf && leaf < tree.Nodes.[node].Hi
+            let holds = [| for r in m0.Rows do for c in m0.Cols -> contains m0.Cube.RowTree r account && contains m0.Cube.ColTree c period |]
+            let m = m0 |> put account period "123456"
+            let difference = 123456.0 - budget m0 account period
+            Array.iteri2 (fun i before after -> Expect.approxEqual after (if holds.[i] then before + difference else before) 1e-6 ("number " + string i)) (numbers m0) (numbers m)
+            Expect.isTrue ((holds |> Array.filter id).Length >= 16) "the cell, its group, its class and the total, by the month, the quarter, the year and the total"
+            Array.iteri2 (fun i before after -> Expect.approxEqual after before 1e-6 ("number " + string i + " after undo")) (numbers m0) (numbers (m |> send [ Undo ]))
         testCase "keys write a cell: a character starts it, Backspace takes one back, Enter keeps it, Escape throws it away" <| fun () ->
             let m0 = planModel () |> select 3 5
             let typing = m0 |> send [ Key "1"; Key "2"; Key "3"; Key "Backspace" ]
